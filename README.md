@@ -89,11 +89,12 @@ The sidebar walks through five steps:
 4. **Calibrate.** One button starts a guided flow through five poses: open hand, fist, thumb
    out, thumb in and pinch (the last three can be skipped). Instructions appear above the camera
    view; each step gives you 5 s to read (or press *I'm ready*), then records by itself after a
-   3 s countdown with your hand in view. A fist or
-   thumb-in pose that barely differs from its counterpart is flagged right away with *Redo* or
-   *Keep anyway*; kept actuators retain their previous calibration instead of amplifying
-   tracking noise. The result is saved at the end to
+   3 s countdown with your hand in view. A fist or thumb-in pose that barely differs from its
+   counterpart is flagged right away with *Redo* or *Keep anyway*; kept actuators retain their
+   previous calibration instead of amplifying tracking noise. The result is saved at the end to
    `~/.config/inspire-hand-teleop/calibration.json`.
+
+   ![Calibration step 2 of 5: instructions above the camera view](docs/images/calibration.png)
 5. **Teleoperate.** Start/pause, open the hand, adjust speed, grip force and smoothing, and
    optionally log to CSV.
 
