@@ -68,15 +68,22 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     (measurement,) = (tmp_path / "measurements").glob("step_response_*.csv")
     assert len(measurement.read_text().splitlines()) > 18 * 10  # 6 actuators x 3 speeds
 
-    assert pump(qapp, lambda: win.calib_open_btn.isEnabled())
-    win.calib_open_btn.click()
-    assert pump(qapp, lambda: "open" in win.session.recorded_poses())
-    assert pump(qapp, lambda: win.calib_fist_btn.isEnabled())
-    win.calib_fist_btn.click()
-    assert pump(qapp, lambda: win.session.calibration_ready())
-    assert pump(qapp, lambda: win.calib_save_btn.isEnabled())
-    win.calib_save_btn.click()
-    assert "looked almost the same" in log_text(win), "same image for both poses is rejected"
+    win.flow.read_s = win.flow.countdown_s = 0.2
+    assert pump(qapp, lambda: win.calib_start_btn.isEnabled())
+    win.calib_start_btn.click()
+    assert win.flow_banner.isVisible() and "Open hand" in win.flow_banner.text()
+    assert "Countdown starts in" in win.flow_banner.text()
+    assert win.flow_ready_btn.isVisible()
+    assert not win.teleop_btn.isEnabled(), "no teleoperation while calibrating"
+    # the same photo for open and fist: the flow flags it after the fist
+    assert pump(qapp, lambda: win.flow.state == win.flow.CHECK)
+    assert win.flow_keep_btn.isVisible() and "barely changed" in win.flow_msg.text()
+    win.flow_keep_btn.click()
+    for _ in range(3):
+        assert pump(qapp, lambda: win.flow_skip_btn.isVisible())
+        win.flow_skip_btn.click()
+    assert pump(qapp, lambda: "Kept the previous calibration" in log_text(win))
+    assert not win.flow_banner.isVisible() and win.calib_start_btn.isVisible()
     assert (tmp_path / "calib.json").exists()
 
     log_file = tmp_path / "log.csv"

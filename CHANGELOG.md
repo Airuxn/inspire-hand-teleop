@@ -5,10 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Calibration in the app is one guided flow instead of separate record, teach and save
+  buttons: open hand, fist, thumb out, thumb in, pinch. Instructions appear above the camera
+  view, each step gives 5 s to read (or press *I'm ready*), then records after a 3 s countdown
+  with the hand in view, unclear poses are flagged on the spot (Redo / Keep anyway), optional
+  steps can be skipped, and the result is saved at the end. Teleoperation is paused while
+  calibrating.
+- Pinch: the index is held at 500 or more until the thumb has reported bend 540 / rotate 104
+  (±25) for 3 frames in a row, then closes to 460 (was 560; tuned on the hand). The 1.5 s
+  fallback only applies when the hand reports no angles.
+  Up to two frames without a detected hand no longer end a pinch.
+- Pinch detection measures the thumb-index tip gap in the camera image (relative to the
+  hand's size in the image: start below 0.20, end above 0.30) instead of in MediaPipe's 3D
+  landmarks, and drops the thumb-on-tip check. On a labelled recording with the hand turned in
+  every direction it holds the pinch 97% of the time (was 4%) with 0.3% false pinches.
+- A recorded pinch always maps to the pinch-assist pose (index 460, thumb 540 / 104); an older
+  taught pose in `calibration.json` is ignored.
+
 ### Added
 
+- `scripts/pinch_probe.py`: labelled pinch / no-pinch recording with raw landmarks.
+- `scripts/pinch_trace.py`: teleoperate and log every frame of the pinch logic.
 - Camera-to-motion latency re-measured at 30 fps: 215 ms median (was 225 ms at 15.6 fps);
   processing + bus dropped from 54 to 32 ms. Both recordings are in `docs/data/`.
+
+### Removed
+
+- Pinch teach sliders (*Apply pinch to hand*, *Read from hand*, *Set as pinch target*).
 
 ## [0.4.0] - 2026-11-30
 

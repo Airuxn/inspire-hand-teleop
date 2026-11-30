@@ -37,8 +37,7 @@ CALIBRATION_POSES = {
         "Fist: curl all fingers tight into the palm; thumb folded across the middle of the fingers."
     ),
     "pinch": (
-        "Pinch (optional): first teach the robot pinch (sliders below), then hold the same "
-        "OK gesture to the camera — index straight, thumb tip on index tip."
+        "Pinch (optional): thumb tip on index tip (OK gesture), other fingers relaxed and open."
     ),
     "thumb_out": (
         "Thumb outward (optional): stretch the thumb away from the palm like a hitchhiker "
@@ -55,8 +54,7 @@ CALIBRATION_HINTS = (
     "for about two seconds while recording.\n"
     "• Open and fist are required.\n"
     "• For thumb in/out: record thumb outward, then thumb inward (improves thumb_rotate).\n"
-    "• Pinch: move the real hand into a pinch with the sliders, Set pinch target, then Record "
-    "pinch to the camera so teleop uses those coordinates.\n"
+    "• Pinch: thumb tip on index tip; it maps to the robot pinch pose.\n"
     "• If save reports poses looked almost the same, exaggerate the difference."
 )
 
@@ -122,11 +120,7 @@ class TeleopSession:
         self._calib_pose = ""
         self._calib_buffer: list[np.ndarray] = []
         self._calib_results: dict[str, list[float]] = {}
-        self._taught_pinch_pose: list[float] | None = (
-            list(self.calibration.pinch_robot_angles)
-            if self.calibration.pinch_robot_angles is not None
-            else None
-        )
+        self._use_pinch_preset(self.calibration)
         self._running = True
         self._worker = threading.Thread(target=self._loop, daemon=True)
         self._worker.start()
@@ -262,23 +256,11 @@ class TeleopSession:
 
     # calibration ----------------------------------------------------------
 
-    def set_taught_pinch_pose(self, angles: list[int]) -> None:
-        """Full robot pose when the camera sees the recorded pinch (6 actuator values)."""
-        if len(angles) != NUM_DOF:
-            raise ValueError(f"expected {NUM_DOF} angles, got {len(angles)}")
-        self._taught_pinch_pose = [float(a) for a in angles]
-
-    def taught_pinch_pose(self) -> list[float] | None:
-        return None if self._taught_pinch_pose is None else list(self._taught_pinch_pose)
-
-    def apply_pinch_teach_pose(self, index: int, thumb_bend: int, thumb_rotate: int) -> None:
-        """Move index + thumb on the hand (teleop pauses); other fingers stay as they are."""
-        if self.hand is None:
-            raise RuntimeError("hand not connected")
-        self.set_teleop(False)
-        angles = self.hand.get_angles()
-        angles[3], angles[4], angles[5] = index, thumb_bend, thumb_rotate
-        self.hand.set_angles(angles)
+    def _use_pinch_preset(self, calib: Calibration) -> None:
+        """A recorded pinch always maps to the pinch-assist pose, never to an older one."""
+        if calib.pinch is not None:
+            pose = self.pinch.config.robot_pose()
+            calib.pinch_robot_angles, calib.pinch_angles = pose, pose[4:]
 
     def start_calibration_pose(self, pose: str) -> None:
         if pose not in CALIBRATION_POSES:
@@ -291,6 +273,18 @@ class TeleopSession:
 
     def recorded_poses(self) -> list[str]:
         return list(self._calib_results)
+
+    def recorded_features(self, pose: str) -> list[float] | None:
+        return self._calib_results.get(pose)
+
+    def discard_calibration_pose(self, pose: str | None = None) -> None:
+        """Forget one recorded pose (or all with None) and stop any recording in progress."""
+        with self._lock:
+            self._calib_pose, self._calib_buffer = "", []
+            if pose is None:
+                self._calib_results = {}
+            else:
+                self._calib_results.pop(pose, None)
 
     def save_calibration(self) -> list[str]:
         """Save the recorded poses; returns actuators that kept their previous calibration
@@ -306,12 +300,7 @@ class TeleopSession:
                 calib.open[i], calib.closed[i] = new_open[i], new_closed[i]
         if OPTIONAL_CALIBRATION_POSE in self._calib_results:
             calib.pinch = list(self._calib_results[OPTIONAL_CALIBRATION_POSE])
-            if self._taught_pinch_pose is not None:
-                calib.pinch_robot_angles = list(self._taught_pinch_pose)
-                calib.pinch_angles = [
-                    self._taught_pinch_pose[4],
-                    self._taught_pinch_pose[5],
-                ]
+            self._use_pinch_preset(calib)
         if "thumb_out" in self._calib_results:
             calib.open[THUMB_ROTATE_INDEX] = self._calib_results["thumb_out"][THUMB_ROTATE_INDEX]
         if "thumb_in" in self._calib_results:
@@ -352,17 +341,17 @@ class TeleopSession:
                 last_t = now
                 if obs is not None:
                     draw_hand(frame, obs)
-                    self._process(obs, capture_t)
+                    self._process(obs, capture_t, frame.shape[1] / frame.shape[0])
                 else:
                     self.filter.reset()
-                    self.pinch.reset()
+                    self.pinch.hand_lost()
                     self._pinch_gap = float("nan")
             else:
                 fps = 0.0
                 time.sleep(0.03)
             self._publish(frame, obs, fps)
 
-    def _process(self, obs: HandObservation, capture_t: float) -> None:
+    def _process(self, obs: HandObservation, capture_t: float, aspect: float = 4 / 3) -> None:
         feats = features(obs.world, obs.handedness)
         with self._lock:
             if self._calib_pose:
@@ -377,7 +366,7 @@ class TeleopSession:
         if recorder is not None:
             recorder.add("raw", capture_t, np.clip(raw, 0, 1000))
             recorder.add("smoothed", capture_t, smoothed)
-        pinch = measure(obs.world)
+        pinch = measure(obs.world, obs.image, aspect)
         self._pinch_gap = pinch.gap
         pinching = is_pinch(pinch, self.pinch.config, self.pinch.phase != PinchAssist.IDLE)
         link = self.link

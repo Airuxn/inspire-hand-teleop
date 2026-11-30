@@ -22,9 +22,10 @@ def session(tmp_path):
 def observation(
     curl: float, handedness: str = "Right", score: float = 0.9, thumb_curl: float = 0.0
 ) -> HandObservation:
+    world = synthetic_hand(curl, thumb_curl)
     return HandObservation(
-        world=synthetic_hand(curl, thumb_curl),
-        image=np.zeros((21, 2)),
+        world=world,
+        image=0.5 + 3 * world[:, :2],
         handedness=handedness,
         score=score,
     )
@@ -80,21 +81,26 @@ def test_save_calibration_stores_optional_pinch(session, tmp_path):
         "closed": [2.0] * 6,
         "pinch": [0.5] * 4 + [0.7, 0.2],
     }
-    session.set_taught_pinch_pose([0, 0, 0, 900, 320, 180])
     assert session.save_calibration() == []
     loaded = Calibration.load(tmp_path / "calib.json")
     assert loaded.pinch == [0.5] * 4 + [0.7, 0.2]
-    assert loaded.pinch_robot_angles == [0.0, 0.0, 0.0, 900.0, 320.0, 180.0]
-    assert loaded.pinch_angles == [320.0, 180.0]
+    assert loaded.pinch_robot_angles == [1000, 1000, 1000, 460, 540, 104]
+    assert loaded.pinch_angles == [540, 104]
 
 
-def test_apply_pinch_teach_pose_moves_index_and_thumbs(session):
-    session.connect(None, mock=True)
-    hand = session.hand
-    assert hand is not None
-    session.apply_pinch_teach_pose(800, 400, 250)
-    assert wait_until(lambda: hand.get_angles()[3:6] == [800, 400, 250])
-    session.close()
+def test_an_older_taught_pinch_pose_is_replaced_by_the_preset(tmp_path):
+    path = tmp_path / "calib.json"
+    Calibration(
+        open=[0.0] * 6,
+        closed=[2.0] * 6,
+        pinch=[0.5] * 6,
+        pinch_angles=[578.0, 91.0],
+        pinch_robot_angles=[996.0, 994.0, 995.0, 413.0, 578.0, 91.0],
+    ).save(path)
+    s = TeleopSession(path)
+    assert s.calibration.pinch_robot_angles == [1000, 1000, 1000, 460, 540, 104]
+    assert s.calibration.pinch_angles == [540, 104]
+    s.close()
 
 
 def test_unknown_calibration_pose_is_rejected(session):

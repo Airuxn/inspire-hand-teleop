@@ -86,9 +86,14 @@ The sidebar walks through five steps:
 2. **Camera.** Starts automatically and shows which hand is tracked.
 3. **Test the hand.** Moves each finger in turn (slow, low force), measures the step response,
    and clears error flags.
-4. **Calibrate.** Record an open hand and a fist. Actuators whose two poses look too similar
-   keep their previous calibration instead of amplifying tracking noise. Calibration is stored
-   in `~/.config/inspire-hand-teleop/calibration.json`.
+4. **Calibrate.** One button starts a guided flow through five poses: open hand, fist, thumb
+   out, thumb in and pinch (the last three can be skipped). Instructions appear above the camera
+   view; each step gives you 5 s to read (or press *I'm ready*), then records by itself after a
+   3 s countdown with your hand in view. A fist or
+   thumb-in pose that barely differs from its counterpart is flagged right away with *Redo* or
+   *Keep anyway*; kept actuators retain their previous calibration instead of amplifying
+   tracking noise. The result is saved at the end to
+   `~/.config/inspire-hand-teleop/calibration.json`.
 5. **Teleoperate.** Start/pause, open the hand, adjust speed, grip force and smoothing, and
    optionally log to CSV.
 
@@ -133,16 +138,23 @@ flowchart LR
 | thumb bend | thumb MCP bend + IP bend |
 | thumb rotate | signed in-plane swing (outward ↔ toward palm); optional thumb_out / thumb_in calibration |
 
-Calibration maps each finger linearly from open (1000) to fist (0). For pinch, set the
-robot thumb with the teach sliders, **Set as pinch target**, then **Record pinch** to the
-camera — teleop maps your OK gesture to those exact thumb coordinates (not fixed defaults).
+Calibration maps each finger linearly from open (1000) to fist (0). The recorded pinch adds a
+third point, so your OK gesture maps to the same pose the pinch assist uses.
 
-**Pinch assist.** When thumb and index tips touch (tip gap below 0.30 palm lengths, index
-extended out of the palm, held for 3 frames), the hand runs a fixed grasp sequence: thumb
-to bend 540 / rotate 104 while the index stays at 500 or more, then — once the measured thumb
-is within ±25 of that pose, or after 1.5 s — the index closes to 560. Releasing the pinch
-returns to webcam tracking. A fist does not trigger it. Toggle it under *Teleoperate*.
-range, so different users and camera setups work without tuning.
+**Pinch assist.** When thumb and index tips touch (held for 3 frames), the hand runs a fixed
+grasp sequence: thumb to bend 540 / rotate 104 while the index stays at 500 or more, then —
+once the measured thumb has been within ±25 of that pose for 3 frames — the index closes to
+460. The thumb command stays 540 / 104 for the whole pinch (the real thumb settles at about
+546 / 94). Only if the hand stops reporting its angles does the index close after 1.5 s
+anyway. Releasing the pinch returns to webcam tracking. Toggle it under *Teleoperate*.
+
+Touch is measured in the camera image: the thumb-tip to index-tip distance relative to the
+hand's size in the image must drop below 0.20 to start a pinch and rise above 0.30 to end it,
+and the index must not be curled into the palm (so a fist does not count). MediaPipe's 3D
+landmarks were tried first, but touching tips read anywhere from 0.3 to 0.8 palm lengths
+depending on how the hand was turned. On a labelled 40 s recording (20 s pinching while turning
+the hand, 20 s other hand shapes) the image measure holds the pinch 97% of the time with 0.3%
+false pinches; the 3D one recognised 4%. Record your own with `scripts/pinch_probe.py`.
 
 **Driver.** Each response is read by its exact expected length and its CRC is verified, so a
 request takes as long as the serial transfer and the hand's reply, not a fixed delay. The
