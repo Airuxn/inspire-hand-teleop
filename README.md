@@ -242,14 +242,36 @@ the coverage table is shown in each run's summary and uploaded to
       VLA grasp policies
 - [ ] RL grasping in simulation, transferred to the physical hand
 
-## Acknowledgements
+---
+
+## 📄 License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+
+The MediaPipe hand landmarker model is downloaded on first run and remains subject to its
+upstream license (see the
+[model card](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)). The
+sample hand images in `tests/data` come from the MediaPipe project (Apache License 2.0).
+
+---
+
+## 🙏 Acknowledgments
 
 - [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)
-  for hand tracking; the screenshot uses one of its sample images.
-- G. Casiez, N. Roussel, D. Vogel, *1€ Filter*, CHI 2012.
+  — hand tracking; the screenshot uses one of its sample images
+- G. Casiez, N. Roussel, D. Vogel, *1€ Filter*, CHI 2012 — smoothing of the actuator targets
+- [uv](https://docs.astral.sh/uv/) — packaging and dependency management
 
-## License
+---
 
-[MIT](LICENSE)
+## 📞 Support
 
-⭐ If this project helped you, please give it a star!
+For support and questions:
+
+- Create an issue on [GitHub](https://github.com/Airuxn/inspire-hand-teleop/issues)
+- Hardware setup, register map and measurements: [docs/hardware.md](docs/hardware.md)
+- Release history: [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+**⭐ If this project helped you, please give it a star!**
