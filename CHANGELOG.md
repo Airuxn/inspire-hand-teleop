@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
 ### Changed
 
 - Calibration in the app is one guided flow instead of separate record, teach and save
@@ -138,7 +140,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.1.0...v0.2.0
