@@ -3,7 +3,7 @@
 [![CI](https://github.com/Airuxn/inspire-hand-teleop/actions/workflows/ci.yml/badge.svg)](https://github.com/Airuxn/inspire-hand-teleop/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/Airuxn/inspire-hand-teleop/graph/badge.svg)](https://codecov.io/gh/Airuxn/inspire-hand-teleop)
 ![Python](https://img.shields.io/badge/python-3.10%20|%203.12%20|%203.13-blue)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
 
 Real-time teleoperation of the **Inspire RH56** dexterous hand from an ordinary webcam:
 MediaPipe hand tracking, retargeting of 21 human hand landmarks onto the hand's 6 actuators,
@@ -246,7 +246,7 @@ the coverage table is shown in each run's summary and uploaded to
 
 ## 📄 License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) — see the [LICENSE](LICENSE) file for details. You may use, study and modify it for personal, educational and research purposes; commercial use is not permitted.
 
 The MediaPipe hand landmarker model is downloaded on first run and remains subject to its
 upstream license (see the
