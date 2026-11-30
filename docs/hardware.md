@@ -56,39 +56,42 @@ forces every third cycle fits within the 16.7 ms period.
 
 ### Camera-to-motion latency
 
-Measured on 2026-11-30 with the app's latency benchmark: 27 full open/close movements over all
-six actuators, speed 1000, low smoothing. Raw data:
-[`data/latency_2026-11-30.csv`](data/latency_2026-11-30.csv); plot with
+Measured on 2026-11-30 with the app's latency benchmark, speed 1000, low smoothing: once with
+the webcam at 15.6 fps (27 open/close movements over all six actuators), and again after the
+30 fps fix below (42 movements). Raw data:
+[`data/latency_2026-11-30_15fps.csv`](data/latency_2026-11-30_15fps.csv) and
+[`data/latency_2026-11-30_30fps.csv`](data/latency_2026-11-30_30fps.csv); plot with
 `scripts/plot_latency.py`.
 
-![Camera angle, command and measured index finger over time](images/latency.png)
+![Camera angle, command and measured index finger over time, 30 fps](images/latency.png)
 
-| Stage | Median | p90 | Min |
-|---|---|---|---|
-| filter | 3 ms | 5 ms | −1 ms |
-| processing + bus | 54 ms | 79 ms | 34 ms |
-| hand motion | 165 ms | 210 ms | 70 ms |
-| **total** (frame capture → robot finger half-way) | **225 ms** | 266 ms | 144 ms |
+| Stage | 15.6 fps median (p90) | 31.2 fps median (p90) |
+|---|---|---|
+| filter | 3 ms (5) | 3 ms (4) |
+| processing + bus | 54 ms (79) | 32 ms (46) |
+| hand motion | 165 ms (210) | 171 ms (233) |
+| **total** (frame capture → robot finger half-way) | **225 ms** (266) | **215 ms** (268) |
+| camera frame interval | 64 ms | 32 ms |
+| software per frame (capture → command written) | 22 ms | 21 ms |
 
-Measured separately on the same recording and machine:
+- **The webcam first ran at 15.6 fps** instead of the requested 30. MediaPipe takes 7 ms per
+  640×480 frame (p90 10 ms) on this machine, so processing did not limit the frame rate.
+  Measured on the camera alone, the cause was `CAP_PROP_BUFFERSIZE = 1`: with a single driver
+  buffer the camera delivered 15.6 fps in both MJPG and YUYV, with two or more buffers 31.2
+  fps. With two buffers every read still waits for a fresh frame (no queued frames in 122
+  reads).
+- **Software per frame is 21–22 ms**: capture → MediaPipe → retargeting → filter → waiting for
+  the 60 Hz link cycle → Modbus write. The rest of "processing + bus" is the wait for the next
+  frame that shows the hand past half-way; halving the frame interval cut this stage by 22 ms.
+- **Hand motion is dead time plus a speed limit.** In both recordings the robot fingers moved
+  at up to ~2580 units/s (p90), the top speed measured in the step response, while the
+  command changed faster. The finger starts about one dead time (50–70 ms, see above) after
+  the command and then catches up at its top speed. Because the hand cannot move faster, part
+  of the time saved before the command reappears in this stage: the total median dropped by
+  10 ms, and the p90 did not change.
 
-- **Camera frames arrived every 64 ms (15.6 fps)**, not at the requested 30 fps. MediaPipe
-  takes 7 ms per 640×480 frame (p90 10 ms) on this machine, so processing does not limit the
-  frame rate. Measured on the camera alone, the cause was `CAP_PROP_BUFFERSIZE = 1`: with a
-  single driver buffer the camera delivered 15.6 fps in both MJPG and YUYV, with two or more
-  buffers 31.2 fps. Fixed after this measurement by using two buffers: the camera thread plus
-  MediaPipe now run at 31.1 fps, and every read waits for a fresh frame (no queued frames in
-  122 reads).
-- **Software per frame is 22 ms** (median, p90 28 ms): capture → MediaPipe → retargeting →
-  filter → waiting for the 60 Hz link cycle → Modbus write. The rest of "processing + bus" is
-  the time until the next frame shows the hand past half-way, set by the 64 ms frame interval.
-- **Hand motion is dead time plus a speed limit.** During the movements the robot finger moved
-  at 2000–2340 units/s, the maximum measured in the step response at speed 1000, while the
-  command changed at up to 4300 units/s (p90). The finger starts about one dead time (50–70 ms,
-  see above) after the command and then catches up at its maximum speed.
-
-Of the 225 ms, the software accounts for 22 ms; the rest is the 15.6 fps camera, the hand's
-dead time and its top speed. The table above was measured before the 30 fps fix.
+Of the 215 ms at 30 fps, the software accounts for 21 ms and the camera frame interval for
+the wait up to 32 ms; the rest is the hand's dead time and top speed.
 
 #### How the benchmark works
 

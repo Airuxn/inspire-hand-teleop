@@ -1,12 +1,13 @@
 """Plot a latency recording from the app: camera angle, command and measured angle over time.
 
-Usage: uv run python scripts/plot_latency.py docs/data/latency_2026-11-30.csv out.png [actuator]
+Usage: uv run python scripts/plot_latency.py <latency.csv> <out.png> [actuator]
 """
 
 import sys
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -36,7 +37,7 @@ def main(src: str, dst: str, actuator: str = "index") -> None:
     total = analyze(rec).lags_ms["total"]
     ax.set_title(
         f"{actuator} shown; camera to robot finger over all actuators: median "
-        f"{sorted(total)[len(total) // 2]:.0f} ms (at half-way crossings)"
+        f"{np.median(total):.0f} ms (at half-way crossings)"
     )
     ax.set_xlabel("seconds")
     ax.set_ylabel("angle (0 closed, 1000 open)")

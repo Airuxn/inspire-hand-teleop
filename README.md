@@ -216,8 +216,9 @@ the coverage table is shown in each run's summary and uploaded to
 - [x] Tested on a physical RH56; Modbus latency measured
 - [x] Actuator step response measured on all six actuators
       ([results](docs/hardware.md#step-response))
-- [x] Camera-to-motion latency benchmark: 225 ms median, mostly hand top speed and camera
-      frame rate ([results](docs/hardware.md#camera-to-motion-latency))
+- [x] Camera-to-motion latency benchmark: 215 ms median at 30 fps, of which 21 ms software;
+      the rest is camera frame interval and the hand's dead time and top speed
+      ([results](docs/hardware.md#camera-to-motion-latency))
 - [ ] Force sensor zero calibration and grasp detection
 - [ ] MuJoCo digital twin of the hand, with actuator parameters fitted to measured step
       responses (system identification) and a sim-vs-real comparison

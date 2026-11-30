@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Camera-to-motion latency re-measured at 30 fps: 215 ms median (was 225 ms at 15.6 fps);
+  processing + bus dropped from 54 to 32 ms. Both recordings are in `docs/data/`.
+
 ## [0.4.0] - 2026-11-30
 
 Measured actuator dynamics and camera-to-motion latency on the physical hand; webcam at 30 fps.
