@@ -5,6 +5,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+Measured actuator dynamics and camera-to-motion latency on the physical hand; webcam at 30 fps.
+
+### Added
+
+- Response-time sweep in the app (step 3): all actuators or one, at speeds 300 / 600 / 1000
+  or the speed slider value. Logs a dead time / rise time table and saves raw samples as CSV.
+- `inspire-teleop step --finger all --speeds ...` runs the same sweep from the command line.
+- Latency benchmark in the app (step 5): times filter, processing + bus, hand motion and total
+  from camera frame to measured finger motion while you open and close your hand; saves raw
+  data, and `inspire-teleop latency <file>` re-analyzes it. The report includes the camera
+  frame interval and the software time per frame.
+- Measured camera-to-motion latency on the physical hand: 225 ms median (software 22 ms per
+  frame; the rest is the 15.6 fps camera, the hand's dead time and its top speed), with raw
+  data, a plot and `scripts/plot_latency.py`.
+- Measured step response of all six actuators on the physical hand at speeds 300 / 600 / 1000
+  (dead time ~50–70 ms, velocity saturating above speed 600, angle registers updated every
+  ~18.6 ms), with raw data in `docs/data/`, a plot, and `scripts/plot_step_response.py`.
+
+### Fixed
+
+- The webcam ran at 15.6 fps instead of 30: a single driver frame buffer made it drop every
+  other frame. Two buffers give 31 fps, still without queued (stale) frames.
+
+### Changed
+
+- Step dead time is the time to the first measurable motion (5 units) instead of 2 % of the
+  step, so it no longer grows at low speeds.
+- A step ends once the actuator holds still for 0.3 s; `--duration` is now the timeout
+  (default 5 s).
+- The step CSV gains `actuator` and `speed` columns.
+
 ## [0.3.0] - 2026-11-30
 
 Better thumb tracking and a reliable thumb–index pinch.
@@ -75,7 +108,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Airuxn/inspire-hand-teleop/releases/tag/v0.1.0
