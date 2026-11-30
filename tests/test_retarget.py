@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from inspire_teleop.filters import OneEuroFilter
 from inspire_teleop.retarget import FINGER_CHAINS, THUMB, Calibration, features
@@ -57,6 +58,34 @@ def test_calibration_maps_open_to_1000_and_closed_to_0():
 def test_calibration_handles_inverted_ranges():
     calib = Calibration(open=[0.5] * 6, closed=[-0.5] * 6)
     np.testing.assert_allclose(calib.to_angles(np.full(6, -0.5)), 0)
+
+
+def test_pinch_robot_angles_maps_index_at_three_point():
+    calib = Calibration(
+        open=[0.0] * 4 + [0.2, -0.9],
+        closed=[2.0] * 4 + [1.2, -1.4],
+        pinch=[1.0, 1.0, 1.0, 0.5, 0.7, -1.15],
+        pinch_robot_angles=[0, 0, 0, 850, 400, 200],
+        pinch_angles=[400, 200],
+    )
+    at_pinch = calib.to_angles(np.array(calib.pinch))
+    assert at_pinch[3] == pytest.approx(850)
+    assert at_pinch[4] == pytest.approx(400)
+
+
+def test_thumb_uses_three_point_mapping_when_pinch_recorded():
+    calib = Calibration(
+        open=[0.0] * 4 + [0.2, -0.9],
+        closed=[2.0] * 4 + [1.2, -1.4],
+        pinch=[1.0] * 4 + [0.7, -1.15],
+        pinch_angles=[400.0, 600.0],
+    )
+    at_open = calib.to_angles(np.array([0.0] * 4 + [0.2, -0.9]))
+    at_pinch = calib.to_angles(np.array([0.0] * 4 + [0.7, -1.15]))
+    at_closed = calib.to_angles(np.array([0.0] * 4 + [1.2, -1.4]))
+    assert at_open[4] == 1000 and at_open[5] == 1000
+    assert at_pinch[4] == pytest.approx(400) and at_pinch[5] == pytest.approx(600)
+    assert at_closed[4] == 0 and at_closed[5] == 0
 
 
 def test_calibration_roundtrip(tmp_path):

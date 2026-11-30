@@ -56,6 +56,47 @@ def test_calibration_records_median_of_samples(session):
     assert session.calibration.closed[3] > 2.0
 
 
+def test_calibration_ready_without_pinch(session):
+    session._calib_results = {"open": [0.0] * 6, "closed": [1.0] * 6}
+    assert session.calibration_ready()
+
+
+def test_thumb_in_out_override_rotate_endpoints(session, tmp_path):
+    session._calib_results = {
+        "open": [0.0] * 6,
+        "closed": [2.0] * 6,
+        "thumb_out": [0.0] * 5 + [-0.8],
+        "thumb_in": [0.0] * 5 + [-1.4],
+    }
+    assert session.save_calibration() == []
+    loaded = Calibration.load(tmp_path / "calib.json")
+    assert loaded.open[5] == pytest.approx(-0.8)
+    assert loaded.closed[5] == pytest.approx(-1.4)
+
+
+def test_save_calibration_stores_optional_pinch(session, tmp_path):
+    session._calib_results = {
+        "open": [0.0] * 6,
+        "closed": [2.0] * 6,
+        "pinch": [0.5] * 4 + [0.7, 0.2],
+    }
+    session.set_taught_pinch_pose([0, 0, 0, 900, 320, 180])
+    assert session.save_calibration() == []
+    loaded = Calibration.load(tmp_path / "calib.json")
+    assert loaded.pinch == [0.5] * 4 + [0.7, 0.2]
+    assert loaded.pinch_robot_angles == [0.0, 0.0, 0.0, 900.0, 320.0, 180.0]
+    assert loaded.pinch_angles == [320.0, 180.0]
+
+
+def test_apply_pinch_teach_pose_moves_index_and_thumbs(session):
+    session.connect(None, mock=True)
+    hand = session.hand
+    assert hand is not None
+    session.apply_pinch_teach_pose(800, 400, 250)
+    assert wait_until(lambda: hand.get_angles()[3:6] == [800, 400, 250])
+    session.close()
+
+
 def test_unknown_calibration_pose_is_rejected(session):
     with pytest.raises(ValueError):
         session.start_calibration_pose("peace")

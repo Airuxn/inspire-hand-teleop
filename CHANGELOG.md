@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Optional third calibration pose (thumb tip on index tip) with three-point thumb mapping.
+- Optional thumb_out / thumb_in poses for thumb_rotate (palm-plane swing).
+- Pinch teach: set thumb on the real hand with sliders, lock target, then record camera pinch.
+- `thumb_swing` feature replaces elevation-only thumb tracking for in/out opposition.
+- Calibration hints in the app and CLI (`open`, `fist`, optional `pinch`).
+- Pinch assist: a detected thumb–index pinch drives a fixed sequence (thumb bend 540 /
+  rotate 104 with index ≥ 500, then index 560), with live phase and tip gap in the app.
+
+### Changed
+
+- Clearer open/fist/pinch pose instructions in the app tooltips and calibrate window.
+- The emulated hand takes an injectable clock, so motion tests no longer depend on sleeps.
+
+### Added (tests)
+
 - End-to-end vision tests on MediaPipe sample photos (fist, victory, pointing, thumbs-up):
   image to actuator angles.
 - Headless smoke test of the Qt app that clicks through the whole workflow.
@@ -18,7 +33,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The emulated hand takes an injectable clock, so motion tests no longer depend on sleeps.
 - Driver setters accept any sized collection of numbers (including NumPy arrays).
 
 ## [0.2.0] - 2026-11-23

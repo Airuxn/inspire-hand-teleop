@@ -144,7 +144,8 @@ def test_cli_run_command_with_mock_hand(still_camera, headless_cv2, tmp_path, ca
 
 def test_cli_calibration_window_saves_both_poses(still_camera, headless_cv2, tmp_path):
     still_camera("fist")
-    headless_cv2([-1] * 5 + [ord(" ")] + [-1] * 80 + [ord(" ")] + [-1] * 80)
+    skip_optional = [ord("s"), -1] * 3
+    headless_cv2([-1] * 5 + [ord(" ")] + [-1] * 80 + [ord(" ")] + [-1] * 80 + skip_optional)
     session = TeleopSession(tmp_path / "calib.json")
     try:
         teleop_module.run_calibration(session, 0)

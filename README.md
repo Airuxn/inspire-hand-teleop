@@ -40,7 +40,7 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 
 - **Webcam teleoperation** at up to 60 Hz command rate, with no gloves or markers.
 - **Geometric retargeting** from 3D hand landmarks to the hand's 6 actuators, with a
-  two-pose calibration per user.
+  open + fist calibration per user, optional thumb–index pinch pose for better opposition.
 - **Low-latency driver**: about 5 ms per Modbus request instead of a fixed 200 ms wait.
 - **Desktop app** with live target-vs-measured bars and a history plot, plus a command-line
   interface for scripting.
@@ -99,7 +99,7 @@ inspire-teleop ports                      # list serial ports, mark the CH340 ad
 inspire-teleop check                      # read-only: id, angles, forces, temperatures, errors
 inspire-teleop wiggle                     # move each actuator in turn (slow, low force)
 inspire-teleop step --finger index        # step response: dead time, rise time -> CSV
-inspire-teleop calibrate                  # record open hand + fist from the webcam
+inspire-teleop calibrate                  # open hand, fist, optional pinch (S to skip pinch)
 inspire-teleop run                        # teleoperate in a minimal keyboard-driven window
 inspire-teleop run --mock                 # same, with a simulated hand
 inspire-teleop run --log run.csv --record demo.mp4
@@ -118,7 +118,7 @@ Per-actuator values always follow the hand's order:
 flowchart LR
     cam[Webcam thread<br/>newest frame only] --> mp[MediaPipe<br/>HandLandmarker]
     mp -->|21 x 3D world landmarks| ret[Retargeting<br/>joint-angle features]
-    ret --> cal[Per-user calibration<br/>open / fist -> 1000 / 0]
+    ret --> cal[Per-user calibration<br/>open / fist / optional pinch]
     cal --> f[One Euro filter]
     f --> link[HandLink thread<br/>fixed rate, deadband]
     link -->|Modbus RTU 115200 baud| hand[Inspire RH56]
@@ -131,9 +131,17 @@ flowchart LR
 |---|---|
 | little, ring, middle, index | MCP flexion (sideways spread removed) + PIP flexion; DIP is mechanically coupled on the hand |
 | thumb bend | thumb MCP bend + IP bend |
-| thumb rotate | elevation of the thumb (CMC → IP) out of the palm plane |
+| thumb rotate | signed in-plane swing (outward ↔ toward palm); optional thumb_out / thumb_in calibration |
 
-A two-pose calibration maps each feature linearly onto the hand's 0 (closed) … 1000 (open)
+Calibration maps each finger linearly from open (1000) to fist (0). For pinch, set the
+robot thumb with the teach sliders, **Set as pinch target**, then **Record pinch** to the
+camera — teleop maps your OK gesture to those exact thumb coordinates (not fixed defaults).
+
+**Pinch assist.** When thumb and index tips touch (tip gap below 0.30 palm lengths, index
+extended out of the palm, held for 3 frames), the hand runs a fixed grasp sequence: thumb
+to bend 540 / rotate 104 while the index stays at 500 or more, then — once the measured thumb
+is within ±25 of that pose, or after 1.5 s — the index closes to 560. Releasing the pinch
+returns to webcam tracking. A fist does not trigger it. Toggle it under *Teleoperate*.
 range, so different users and camera setups work without tuning.
 
 **Driver.** Each response is read by its exact expected length and its CRC is verified, so a

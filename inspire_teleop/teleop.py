@@ -9,7 +9,15 @@ import cv2
 import numpy as np
 
 from .driver import FINGERS, NUM_DOF
-from .session import CALIBRATION_POSES, CALIBRATION_SAMPLES, Snapshot, TeleopSession
+from .session import (
+    CALIBRATION_HINTS,
+    CALIBRATION_POSES,
+    CALIBRATION_SAMPLES,
+    OPTIONAL_CALIBRATION_POSES,
+    REQUIRED_CALIBRATION_POSES,
+    Snapshot,
+    TeleopSession,
+)
 
 WINDOW = "inspire-hand-teleop"
 LABELS = ("little", "ring", "middle", "index", "th bend", "th rot")
@@ -78,6 +86,7 @@ def run_teleop(
                 f"camera -> hand {snap.pipeline_ms:5.1f} ms",
                 f"bus errors {snap.bus_errors}",
                 "calibrated" if snap.calibrated else "NOT calibrated (run calibrate)",
+                f"pinch {snap.pinch_phase or 'off'}  gap {snap.pinch_gap:.2f}",
             ]
             view = compose(frame, lines, snap)
             if record_path is not None:
@@ -108,8 +117,12 @@ def run_teleop(
 def run_calibration(session: TeleopSession, camera_index: int = 0) -> None:
     session.start_camera(camera_index)
     snap = None
+    print(CALIBRATION_HINTS)
+    poses = [*sorted(REQUIRED_CALIBRATION_POSES), *sorted(OPTIONAL_CALIBRATION_POSES)]
     try:
-        for pose, instruction in CALIBRATION_POSES.items():
+        for pose in poses:
+            instruction = CALIBRATION_POSES[pose]
+            optional = pose in OPTIONAL_CALIBRATION_POSES
             started = False
             while pose not in session.recorded_poses():
                 snap, frame = _wait_frame(session, snap)
@@ -117,10 +130,13 @@ def run_calibration(session: TeleopSession, camera_index: int = 0) -> None:
                 if snap.calibrating:
                     status = f"recording {snap.calib_progress}/{CALIBRATION_SAMPLES}"
                 else:
-                    status = "press SPACE to record"
-                for i, line in enumerate(
-                    [instruction, status, "hand detected" if snap.hand_detected else "no hand"]
-                ):
+                    status = "SPACE record" + ("   S skip" if optional else "")
+                lines = [
+                    instruction,
+                    status,
+                    "hand detected" if snap.hand_detected else "no hand",
+                ]
+                for i, line in enumerate(lines):
                     y = 22 + i * 20
                     cv2.putText(frame, line, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
                     _put(frame, line, (10, y), 0.5, (255, 255, 255))
@@ -128,7 +144,9 @@ def run_calibration(session: TeleopSession, camera_index: int = 0) -> None:
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
                     raise KeyboardInterrupt
-                if key == ord(" ") and not started:
+                if optional and key == ord("s") and not started:
+                    break
+                if key == ord(" ") and snap.hand_detected and not started:
                     session.start_calibration_pose(pose)
                     started = True
     finally:
@@ -140,3 +158,11 @@ def run_calibration(session: TeleopSession, camera_index: int = 0) -> None:
     for name, lo, hi in zip(FINGERS, calib.open, calib.closed, strict=True):
         note = "  <-- poses too similar, kept previous values" if name in rejected else ""
         print(f"  {name:13s} open {lo:+.3f}  closed {hi:+.3f}  range {hi - lo:+.3f}{note}")
+    if calib.pinch is not None:
+        print(f"  pinch recorded: thumb bend/rotate via {calib.pinch_angles}")
+    else:
+        print("  pinch not recorded (optional)")
+    print(
+        f"  thumb_rotate endpoints: open {calib.open[5]:+.3f}  closed {calib.closed[5]:+.3f}  "
+        f"range {calib.closed[5] - calib.open[5]:+.3f}"
+    )

@@ -192,7 +192,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output", default="step_response.csv")
     p.set_defaults(func=cmd_step)
 
-    p = sub.add_parser("calibrate", help="record open-hand and fist poses from the webcam")
+    p = sub.add_parser(
+        "calibrate",
+        help="record open hand, fist and optional thumb-index pinch from the webcam",
+    )
     vision_args(p)
     p.set_defaults(func=cmd_calibrate)
 

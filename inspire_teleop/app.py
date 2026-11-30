@@ -47,7 +47,15 @@ from .driver import (
     list_serial_ports,
 )
 from .routines import finger_test, step_response
-from .session import CALIBRATION_POSES, CALIBRATION_SAMPLES, Snapshot, TeleopSession
+from .session import (
+    CALIBRATION_HINTS,
+    CALIBRATION_POSES,
+    CALIBRATION_SAMPLES,
+    OPTIONAL_CALIBRATION_POSE,
+    OPTIONAL_CALIBRATION_POSES,
+    Snapshot,
+    TeleopSession,
+)
 
 ORANGE = QColor(255, 170, 0)
 GREEN = QColor(80, 220, 100)
@@ -277,9 +285,12 @@ class MainWindow(QMainWindow):
         # 4. calibrate
         box = QGroupBox("4  Calibrate to your hand")
         v = QVBoxLayout(box)
+        overview = QLabel(CALIBRATION_HINTS)
+        overview.setWordWrap(True)
+        overview.setStyleSheet(f"color:{MUTED}")
         self.calib_hint = QLabel()
         self.calib_hint.setWordWrap(True)
-        self.calib_hint.setStyleSheet(f"color:{MUTED}")
+        self.calib_hint.setStyleSheet("color:#50dc64")
         row = QHBoxLayout()
         self.calib_open_btn = QPushButton("Record open hand")
         self.calib_open_btn.setToolTip(CALIBRATION_POSES["open"])
@@ -289,6 +300,40 @@ class MainWindow(QMainWindow):
         self.calib_fist_btn.clicked.connect(lambda: self._record_pose("closed"))
         row.addWidget(self.calib_open_btn)
         row.addWidget(self.calib_fist_btn)
+        row2 = QHBoxLayout()
+        self.calib_pinch_btn = QPushButton("Record pinch (optional)")
+        self.calib_pinch_btn.setToolTip(CALIBRATION_POSES["pinch"])
+        self.calib_pinch_btn.clicked.connect(lambda: self._record_pose(OPTIONAL_CALIBRATION_POSE))
+        row2.addWidget(self.calib_pinch_btn)
+        self.calib_thumb_out_btn = QPushButton("Record thumb outward (optional)")
+        self.calib_thumb_out_btn.setToolTip(CALIBRATION_POSES["thumb_out"])
+        self.calib_thumb_out_btn.clicked.connect(lambda: self._record_pose("thumb_out"))
+        self.calib_thumb_in_btn = QPushButton("Record thumb inward (optional)")
+        self.calib_thumb_in_btn.setToolTip(CALIBRATION_POSES["thumb_in"])
+        self.calib_thumb_in_btn.clicked.connect(lambda: self._record_pose("thumb_in"))
+        row2.addWidget(self.calib_thumb_out_btn)
+        row2.addWidget(self.calib_thumb_in_btn)
+        teach = QLabel("Teach robot pinch (connect hand first):")
+        teach.setStyleSheet(f"color:{MUTED}")
+        teach_grid = QGridLayout()
+        proa = self.session.calibration.pinch_robot_angles
+        idx0 = int(proa[3]) if proa is not None else 1000
+        pinch = self.session.calibration.pinch_angles
+        self.pinch_index_teach = self._slider(teach_grid, 0, "Index", 0, 1000, idx0)
+        self.pinch_bend_teach = self._slider(teach_grid, 1, "Thumb bend", 0, 1000, int(pinch[0]))
+        self.pinch_rot_teach = self._slider(teach_grid, 2, "Thumb rotate", 0, 1000, int(pinch[1]))
+        teach_row = QHBoxLayout()
+        self.pinch_apply_btn = QPushButton("Apply pinch to hand")
+        self.pinch_apply_btn.clicked.connect(self._apply_pinch_teach)
+        self.pinch_read_btn = QPushButton("Read from hand")
+        self.pinch_read_btn.clicked.connect(self._read_pinch_from_hand)
+        self.pinch_target_btn = QPushButton("Set as pinch target")
+        self.pinch_target_btn.setToolTip(
+            "Lock these thumb angles as the robot pose when the camera sees your pinch."
+        )
+        self.pinch_target_btn.clicked.connect(self._set_pinch_target)
+        for w in (self.pinch_apply_btn, self.pinch_read_btn, self.pinch_target_btn):
+            teach_row.addWidget(w)
         self.calib_progress = QProgressBar()
         self.calib_progress.setRange(0, CALIBRATION_SAMPLES)
         self.calib_progress.setTextVisible(False)
@@ -296,8 +341,13 @@ class MainWindow(QMainWindow):
         self.calib_save_btn = QPushButton("Save calibration")
         self.calib_save_btn.clicked.connect(self._save_calibration)
         self.calib_status = QLabel()
+        v.addWidget(overview)
         v.addWidget(self.calib_hint)
         v.addLayout(row)
+        v.addLayout(row2)
+        v.addWidget(teach)
+        v.addLayout(teach_grid)
+        v.addLayout(teach_row)
         v.addWidget(self.calib_progress)
         v.addWidget(self.calib_save_btn)
         v.addWidget(self.calib_status)
@@ -322,6 +372,19 @@ class MainWindow(QMainWindow):
         self.smooth_slider.valueChanged.connect(self._apply_smoothing)
         self._apply_smoothing(self.smooth_slider.value())
         v.addLayout(grid)
+        cfg = self.session.pinch.config
+        self.pinch_check = QCheckBox("Pinch assist (fixed grasp sequence)")
+        self.pinch_check.setChecked(self.session.pinch.enabled)
+        self.pinch_check.setToolTip(
+            f"When you pinch thumb and index tips, the thumb first goes to bend "
+            f"{cfg.thumb_bend} / rotate {cfg.thumb_rotate} with the index held at "
+            f"{cfg.index_min} or more; then the index closes to {cfg.index_final}."
+        )
+        self.pinch_check.toggled.connect(self._toggle_pinch_assist)
+        v.addWidget(self.pinch_check)
+        self.pinch_status = QLabel()
+        self.pinch_status.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(self.pinch_status)
         self.log_check = QCheckBox("Log targets and measurements to CSV")
         self.log_check.toggled.connect(self._toggle_logging)
         v.addWidget(self.log_check)
@@ -362,6 +425,7 @@ class MainWindow(QMainWindow):
 
     def log(self, text: str) -> None:
         self.log_view.appendPlainText(f"{time.strftime('%H:%M:%S')}  {text}")
+        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
 
     def _refresh_ports(self) -> None:
         ch340 = set(find_ch340_ports())
@@ -463,10 +527,65 @@ class MainWindow(QMainWindow):
             self.log(f"Clear failed: {exc}")
 
     def _record_pose(self, pose: str) -> None:
+        if pose == OPTIONAL_CALIBRATION_POSE and self.session.taught_pinch_pose() is None:
+            self.log("Tip: teach the robot pinch (Apply → Set as pinch target) before recording.")
         self.session.start_calibration_pose(pose)
         self.log(f"Recording '{pose}': {CALIBRATION_POSES[pose]}")
 
+    def _apply_pinch_teach(self) -> None:
+        try:
+            self.session.apply_pinch_teach_pose(
+                self.pinch_index_teach.value(),
+                self.pinch_bend_teach.value(),
+                self.pinch_rot_teach.value(),
+            )
+            self.log(
+                f"Pinch on hand: index {self.pinch_index_teach.value()}, "
+                f"thumb bend {self.pinch_bend_teach.value()}, "
+                f"rotate {self.pinch_rot_teach.value()}."
+            )
+        except (RuntimeError, ModbusError) as exc:
+            self.log(f"Cannot move thumb: {exc}")
+
+    def _read_pinch_from_hand(self) -> None:
+        snap = self.session.snapshot()
+        if not snap.connected:
+            self.log("Connect the hand first.")
+            return
+        measured = self.session.hand.get_angles()  # type: ignore[union-attr]
+        idx, bend, rot = measured[3], measured[4], measured[5]
+        self.pinch_index_teach.setValue(idx)
+        self.pinch_bend_teach.setValue(bend)
+        self.pinch_rot_teach.setValue(rot)
+        self.log(f"Read from hand: index {idx}, thumb bend {bend}, rotate {rot}.")
+
+    def _set_pinch_target(self) -> None:
+        taught = self.session.taught_pinch_pose()
+        if self.session.hand is not None:
+            angles = self.session.hand.get_angles()
+        elif taught is not None:
+            angles = [int(round(a)) for a in taught]
+        else:
+            angles = [0, 0, 0, 1000, 450, 450]
+        angles[3] = self.pinch_index_teach.value()
+        angles[4] = self.pinch_bend_teach.value()
+        angles[5] = self.pinch_rot_teach.value()
+        self.session.set_taught_pinch_pose(angles)
+        self.pinch_target_btn.setText("Pinch target ✓")
+        hint = (
+            f"Pinch target set: index {angles[3]}, thumb bend {angles[4]}, "
+            f"rotate {angles[5]}. Now record pinch to the camera."
+        )
+        self.calib_hint.setText(hint)
+        self.log(hint)
+        if self.session.hand is None:
+            self.log(
+                "No hand connected: saved slider values only. "
+                "Connect and Apply pinch to hand to test on hardware."
+            )
+
     def _save_calibration(self) -> None:
+        extras = [p for p in OPTIONAL_CALIBRATION_POSES if p in self.session.recorded_poses()]
         rejected = self.session.save_calibration()
         self.log(f"Calibration saved to {self.session.calibration_path}.")
         if rejected:
@@ -475,6 +594,20 @@ class MainWindow(QMainWindow):
                 + ", ".join(rejected)
                 + ". Kept their previous calibration; record both poses again more clearly."
             )
+        if extras:
+            self.log("Optional poses recorded: " + ", ".join(extras) + ".")
+        elif self.session.calibration.pinch is not None:
+            self.log("Pinch pose saved for thumb bend/rotate.")
+        if "thumb_out" in extras and "thumb_in" in extras:
+            self.log("Thumb in/out saved: thumb_rotate uses your outward/inward range.")
+        if OPTIONAL_CALIBRATION_POSE in extras:
+            proa = self.session.calibration.pinch_robot_angles
+            if proa is not None:
+                self.log(f"Pinch mapping: index {proa[3]:.0f}, thumb {proa[4]:.0f}/{proa[5]:.0f}.")
+
+    def _toggle_pinch_assist(self, on: bool) -> None:
+        self.session.pinch.enabled = on
+        self.log("Pinch assist on." if on else "Pinch assist off: thumb follows the webcam.")
 
     def _toggle_teleop(self) -> None:
         self.session.set_teleop(not self.session.teleop_on)
@@ -556,6 +689,14 @@ class MainWindow(QMainWindow):
         else:
             self.camera_status.setText(f"{_dot('#ffaa00')} No hand in view · {snap.fps:.0f} fps")
 
+        phase_text = {
+            "thumb": "placing thumb (index held open)",
+            "close": "thumb in place, index closing",
+        }.get(snap.pinch_phase, "not pinching")
+        gap = "–" if np.isnan(snap.pinch_gap) else f"{snap.pinch_gap:.2f}"
+        enter = self.session.pinch.config.enter_gap
+        self.pinch_status.setText(f"Pinch: {phase_text} · tip gap {gap} (pinch below {enter:.2f})")
+
         for btn in (self.test_btn, self.step_btn, self.clear_btn, self.open_btn):
             btn.setEnabled(connected and not busy)
 
@@ -564,15 +705,36 @@ class MainWindow(QMainWindow):
             self.calib_hint.setText(f"Hold still: {CALIBRATION_POSES[snap.calibrating]}")
         else:
             self.calib_hint.setText(
-                "Show one hand to the camera, hold the pose, then press the button. "
-                "Hover a button for the exact pose."
+                "Hold still, then press the button for the pose you want to record."
             )
         self.calib_progress.setValue(snap.calib_progress if snap.calibrating else 0)
         can_record = snap.camera_on and snap.hand_detected and not snap.calibrating
         self.calib_open_btn.setEnabled(can_record)
         self.calib_fist_btn.setEnabled(can_record)
+        self.calib_pinch_btn.setEnabled(can_record)
+        self.calib_thumb_out_btn.setEnabled(can_record)
+        self.calib_thumb_in_btn.setEnabled(can_record)
+        motion_on = connected and not busy and not snap.teleop_on
+        self.pinch_apply_btn.setEnabled(motion_on)
+        self.pinch_read_btn.setEnabled(motion_on)
+        for w in (self.pinch_index_teach, self.pinch_bend_teach, self.pinch_rot_teach):
+            w.setEnabled(not busy)
+        self.pinch_target_btn.setEnabled(not busy)
+        if self.session.taught_pinch_pose() is not None:
+            self.pinch_target_btn.setText("Pinch target ✓")
+        elif self.pinch_target_btn.text().endswith("✓"):
+            self.pinch_target_btn.setText("Set as pinch target")
         self.calib_open_btn.setText("Open hand ✓" if "open" in recorded else "Record open hand")
         self.calib_fist_btn.setText("Fist ✓" if "closed" in recorded else "Record fist")
+        self.calib_pinch_btn.setText(
+            "Pinch ✓" if OPTIONAL_CALIBRATION_POSE in recorded else "Record pinch (optional)"
+        )
+        self.calib_thumb_out_btn.setText(
+            "Thumb out ✓" if "thumb_out" in recorded else "Record thumb outward (optional)"
+        )
+        self.calib_thumb_in_btn.setText(
+            "Thumb in ✓" if "thumb_in" in recorded else "Record thumb inward (optional)"
+        )
         self.calib_save_btn.setEnabled(self.session.calibration_ready())
         self.calib_status.setText(
             f"{_dot('#50dc64')} Calibrated"
