@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import sys
 from pathlib import Path
 
@@ -18,7 +17,8 @@ from .driver import (
     find_ch340_ports,
     list_serial_ports,
 )
-from .routines import finger_test, step_response
+from .latency import LatencyRecorder, analyze
+from .routines import SWEEP_SPEEDS, finger_test, step_sweep, write_step_csv
 
 DEFAULT_CALIBRATION = Path.home() / ".config" / "inspire-hand-teleop" / "calibration.json"
 
@@ -93,17 +93,18 @@ def cmd_wiggle(args: argparse.Namespace) -> None:
 
 
 def cmd_step(args: argparse.Namespace) -> None:
-    """Step response of one actuator: latency and rise time for system identification."""
+    """Step response per actuator and speed: dead time and rise time for system identification."""
+    fingers = FINGERS if args.finger == "all" else [args.finger]
     with _open_hand(args) as hand:
-        results = step_response(hand, args.finger, args.low, args.duration)
+        rows = step_sweep(hand, fingers, args.speeds or [args.speed], args.low, args.duration)
     out = Path(args.output)
-    with out.open("w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["t_since_command", "target", "angle"])
-        for r in results:
-            print(r.summary())
-            w.writerows((f"{t:.4f}", r.target, a) for t, a in r.samples)
-    print(f"Wrote {sum(len(r.samples) for r in results)} samples to {out}")
+    print(f"Wrote {write_step_csv(out, rows)} samples to {out}")
+
+
+def cmd_latency(args: argparse.Namespace) -> None:
+    """Re-analyze a latency recording saved by the app's latency benchmark."""
+    for line in analyze(LatencyRecorder.load(Path(args.file))).lines():
+        print(line)
 
 
 def _session(args: argparse.Namespace):
@@ -184,13 +185,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--depth", type=int, default=400, help="angle to close to (0 = fully closed)")
     p.set_defaults(func=cmd_wiggle, speed=300, force=300)
 
-    p = sub.add_parser("step", help="measure step response latency of one actuator")
+    p = sub.add_parser("step", help="measure step response (dead time, rise time) per actuator")
     hand_args(p)
-    p.add_argument("--finger", choices=FINGERS, default="index")
+    p.add_argument("--finger", choices=[*FINGERS, "all"], default="index")
+    p.add_argument(
+        "--speeds",
+        type=int,
+        nargs="+",
+        help=f"speeds to sweep, e.g. {SWEEP_SPEEDS} (default --speed)",
+    )
     p.add_argument("--low", type=int, default=200)
-    p.add_argument("--duration", type=float, default=1.5)
+    p.add_argument("--duration", type=float, default=5.0, help="timeout per step (s)")
     p.add_argument("--output", default="step_response.csv")
     p.set_defaults(func=cmd_step)
+
+    p = sub.add_parser("latency", help="analyze a latency recording from the app")
+    p.add_argument("file", help="latency_*.csv saved by the app")
+    p.set_defaults(func=cmd_latency)
 
     p = sub.add_parser(
         "calibrate",

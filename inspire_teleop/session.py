@@ -17,6 +17,7 @@ import numpy as np
 
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError, ModbusRTU
 from .filters import OneEuroFilter
+from .latency import LatencyRecorder
 from .link import HandLink
 from .pinch import PinchAssist, is_pinch, measure
 from .retarget import Calibration, features
@@ -102,6 +103,7 @@ class TeleopSession:
         self.calibration, self.calibrated = Calibration.load_or_default(calibration_path)
         self.filter = OneEuroFilter()
         self.pinch = PinchAssist()
+        self.recorder: LatencyRecorder | None = None
         self.speed, self.force = 1000, 500
 
         self.camera: Camera | None = None
@@ -202,6 +204,20 @@ class TeleopSession:
         self.teleop_on = on
         if self.link is not None:
             self.link.enabled = on
+
+    def start_latency_benchmark(self) -> bool:
+        """Record every stage of the teleop chain until `stop_latency_benchmark`."""
+        if self.link is None or not self.teleop_on:
+            return False
+        self.recorder = LatencyRecorder()
+        self.link.recorder = self.recorder
+        return True
+
+    def stop_latency_benchmark(self) -> LatencyRecorder | None:
+        recorder, self.recorder = self.recorder, None
+        if self.link is not None:
+            self.link.recorder = None
+        return recorder
 
     def open_hand(self) -> None:
         self.set_teleop(False)
@@ -357,6 +373,10 @@ class TeleopSession:
                     self._calib_pose, self._calib_buffer = "", []
         raw = self.calibration.to_angles(feats)
         smoothed = np.clip(self.filter(raw, capture_t), 0, 1000)
+        recorder = self.recorder
+        if recorder is not None:
+            recorder.add("raw", capture_t, np.clip(raw, 0, 1000))
+            recorder.add("smoothed", capture_t, smoothed)
         pinch = measure(obs.world)
         self._pinch_gap = pinch.gap
         pinching = is_pinch(pinch, self.pinch.config, self.pinch.phase != PinchAssist.IDLE)

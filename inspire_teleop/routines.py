@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import csv
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from .driver import FINGERS, NUM_DOF, InspireHand
 
@@ -62,7 +64,11 @@ class StepResult:
 
     @property
     def dead_time(self) -> float | None:
-        return self._first_time(0.02)
+        """Time until the first measurable motion (5 units), independent of speed."""
+        for t, a in self.samples:
+            if abs(a - self.start) >= 5:
+                return t
+        return None
 
     @property
     def rise_time(self) -> float | None:
@@ -85,9 +91,17 @@ class StepResult:
 
 
 def step_response(
-    hand: InspireHand, finger: str, low: int = 200, duration: float = 1.5
+    hand: InspireHand,
+    finger: str,
+    low: int = 200,
+    duration: float = 1.5,
+    still_for: float | None = None,
 ) -> list[StepResult]:
-    """Close one actuator to `low` and reopen it, sampling the measured angle at full speed."""
+    """Close one actuator to `low` and reopen it, sampling the measured angle at full speed.
+
+    Each step samples for `duration` seconds. With `still_for`, a step ends early once the
+    actuator has moved and then held still that long, so slow speeds can use a long timeout.
+    """
     i = FINGERS.index(finger)
     hand.open_all()
     wait_settled(hand)
@@ -97,9 +111,79 @@ def step_response(
         angles[i] = target
         start = hand.get_angles()[i]
         samples: list[tuple[float, int]] = []
+        moved, last_change, ref = False, 0.0, start
         t0 = time.monotonic()
         hand.set_angles(angles)
         while (t := time.monotonic() - t0) < duration:
-            samples.append((t, hand.get_angles()[i]))
+            angle = hand.get_angles()[i]
+            if abs(angle - ref) > 2:
+                ref, last_change = angle, t
+            moved = moved or abs(angle - start) > 0.02 * abs(target - start)
+            samples.append((t, angle))
+            if still_for is not None and moved and t - last_change >= still_for:
+                break
         results.append(StepResult(start, target, samples))
     return results
+
+
+SWEEP_SPEEDS = (300, 600, 1000)
+
+
+@dataclass
+class SweepRow:
+    finger: str
+    speed: int
+    close: StepResult
+    reopen: StepResult
+
+    def summary(self) -> str:
+        def ms(v: float | None) -> str:
+            return f"{v * 1000:5.0f}" if v is not None else "  n/a"
+
+        c, o = self.close, self.reopen
+        return (
+            f"{self.finger:12s} {self.speed:5d}  "
+            f"{ms(c.dead_time)} {ms(c.rise_time)}   {ms(o.dead_time)} {ms(o.rise_time)}"
+        )
+
+
+SWEEP_HEADER = "actuator     speed  close dead/rise ms  open dead/rise ms"
+
+
+def step_sweep(
+    hand: InspireHand,
+    fingers: Sequence[str] = FINGERS,
+    speeds: Sequence[int] = SWEEP_SPEEDS,
+    low: int = 200,
+    timeout: float = 5.0,
+    report: Callable[[str], None] = print,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> list[SweepRow]:
+    """Step-test each actuator at each speed: dead time and 10-90 % rise time, both ways."""
+    rows: list[SweepRow] = []
+    report(SWEEP_HEADER)
+    for speed in speeds:
+        hand.set_speeds(speed)
+        for finger in fingers:
+            if should_stop():
+                return rows
+            close, reopen = step_response(hand, finger, low, duration=timeout, still_for=0.3)
+            rows.append(SweepRow(finger, speed, close, reopen))
+            report(rows[-1].summary())
+    return rows
+
+
+def write_step_csv(path: Path, rows: Sequence[SweepRow]) -> int:
+    """One line per sample: actuator, speed, step target, seconds since command, angle."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["actuator", "speed", "target", "t_since_command", "angle"])
+        for row in rows:
+            for step in (row.close, row.reopen):
+                w.writerows(
+                    (row.finger, row.speed, step.target, f"{t:.4f}", a) for t, a in step.samples
+                )
+                count += len(step.samples)
+    return count

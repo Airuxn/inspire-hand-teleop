@@ -54,8 +54,101 @@ For comparison, a driver that sleeps a fixed 200 ms after every request is limit
 5 requests per second. At the default 60 Hz control rate, one write plus a read of angles and
 forces every third cycle fits within the 16.7 ms period.
 
-Not yet measured: actuator dead time and rise time (`inspire-teleop step`), and end-to-end
-camera-to-motion latency.
+### Camera-to-motion latency
+
+Measured on 2026-11-30 with the app's latency benchmark: 27 full open/close movements over all
+six actuators, speed 1000, low smoothing. Raw data:
+[`data/latency_2026-11-30.csv`](data/latency_2026-11-30.csv); plot with
+`scripts/plot_latency.py`.
+
+![Camera angle, command and measured index finger over time](images/latency.png)
+
+| Stage | Median | p90 | Min |
+|---|---|---|---|
+| filter | 3 ms | 5 ms | −1 ms |
+| processing + bus | 54 ms | 79 ms | 34 ms |
+| hand motion | 165 ms | 210 ms | 70 ms |
+| **total** (frame capture → robot finger half-way) | **225 ms** | 266 ms | 144 ms |
+
+Measured separately on the same recording and machine:
+
+- **Camera frames arrived every 64 ms (15.6 fps)**, not at the requested 30 fps. MediaPipe
+  takes 7 ms per 640×480 frame (p90 10 ms) on this machine, so processing does not limit the
+  frame rate. Measured on the camera alone, the cause was `CAP_PROP_BUFFERSIZE = 1`: with a
+  single driver buffer the camera delivered 15.6 fps in both MJPG and YUYV, with two or more
+  buffers 31.2 fps. Fixed after this measurement by using two buffers: the camera thread plus
+  MediaPipe now run at 31.1 fps, and every read waits for a fresh frame (no queued frames in
+  122 reads).
+- **Software per frame is 22 ms** (median, p90 28 ms): capture → MediaPipe → retargeting →
+  filter → waiting for the 60 Hz link cycle → Modbus write. The rest of "processing + bus" is
+  the time until the next frame shows the hand past half-way, set by the 64 ms frame interval.
+- **Hand motion is dead time plus a speed limit.** During the movements the robot finger moved
+  at 2000–2340 units/s, the maximum measured in the step response at speed 1000, while the
+  command changed at up to 4300 units/s (p90). The finger starts about one dead time (50–70 ms,
+  see above) after the command and then catches up at its maximum speed.
+
+Of the 225 ms, the software accounts for 22 ms; the rest is the 15.6 fps camera, the hand's
+dead time and its top speed. The table above was measured before the 30 fps fix.
+
+#### How the benchmark works
+
+In the app, start teleoperation and press **Measure latency (10 s)**, then open and close your
+whole hand fully about once per second. The benchmark records four signals per actuator and
+times each full open/close movement at the middle of its range:
+
+| Stage | From | To |
+|---|---|---|
+| filter | camera angle at frame capture | One Euro filter output |
+| processing + bus | filter output (frame capture time) | Modbus write finished |
+| hand motion | Modbus write finished | measured angle crosses the same level |
+| total | camera angle at frame capture | measured angle crosses the same level |
+
+During the benchmark the hand link reads the angles every cycle (60 Hz) instead of every
+third. Raw data is saved to `measurements/latency_<time>.csv` next to the calibration;
+`inspire-teleop latency <file>` re-runs the analysis. Camera exposure and USB transfer happen
+before a frame is time-stamped and are not included.
+
+### Step response
+
+Measured on 2026-11-30 with the app's **Measure response times**: every actuator, steps
+1000 → 200 and 200 → 1000, at speeds 300, 600 and 1000 (36 steps, force 500). Raw data:
+[`data/step_response_2026-11-30.csv`](data/step_response_2026-11-30.csv); plot with
+`scripts/plot_step_response.py`.
+
+![Step response of all six actuators](images/step_response.png)
+
+| Speed | Dead time (median, range) | 10–90 % rise, fingers | Velocity, fingers | 10–90 % rise, thumb | Velocity, thumb |
+|---|---|---|---|---|---|
+| 300 | 67 ms (51–85) | 767 ms | 830 units/s | 835 ms | 770 units/s |
+| 600 | 58 ms (27–72) | 360 ms | 1780 units/s | 408 ms | 1590 units/s |
+| 1000 | 52 ms (23–73) | 281 ms | 2280 units/s | 368 ms | 1720 units/s |
+
+Velocity is 640 units (10–90 % of the 800-unit step) divided by the rise time. "Fingers" is
+little, ring, middle and index; "thumb" is thumb_bend and thumb_rotate (medians).
+
+- **Motion is a constant-velocity ramp.** The measured angle falls and rises almost linearly
+  after a short start, so each actuator behaves like a rate limiter, not a first-order lag.
+- **Velocity scales with the speed register up to 600, then saturates.** 300 → 600 doubles the
+  velocity (830 → 1780 units/s); 600 → 1000 adds only 28 % for the fingers and 8 % for the
+  thumb, so raising the speed register above 600 barely shortens a grasp.
+- **The hand updates its measured angle about every 18.6 ms (median; 10–90 % range 13.9–26.6
+  ms)**, although the bus was polled at about 180 Hz. Dead times are therefore only resolved to
+  about ±19 ms, and reading the angles faster than ~54 Hz returns repeated values.
+- **All steps ended within 19 units of the target.** thumb_rotate stops at 980–986 when opening
+  and dips to 182–186 when closing at speeds 600 and 1000.
+
+### Measuring the step response
+
+In the app, step 3 **Measure response times** (or `inspire-teleop step --finger all --speeds
+300 600 1000`) steps each actuator 1000 → 200 → 1000, one at a time with the others open, and
+samples the measured angle as fast as the bus allows. Per step it reports:
+
+- **dead time**: command to first measurable motion (5 units);
+- **10–90 % rise time**: the speed-dependent part, for fitting actuator models.
+
+A step ends once the actuator has held still for 0.3 s (timeout 5 s). The app saves every
+sample to `~/.config/inspire-hand-teleop/measurements/step_response_<time>.csv` with columns
+`actuator, speed, target, t_since_command, angle`.
 
 At rest with the hand fully open, the force readings were not zero (−51 … 117), so a force
 sensor zero calibration is needed before force values are used for grasp detection.

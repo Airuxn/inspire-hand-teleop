@@ -214,7 +214,10 @@ the coverage table is shown in each run's summary and uploaded to
 - [x] Webcam teleoperation with calibration and filtering
 - [x] Desktop app and hardware test routines
 - [x] Tested on a physical RH56; Modbus latency measured
-- [ ] Actuator step response and end-to-end latency measurements
+- [x] Actuator step response measured on all six actuators
+      ([results](docs/hardware.md#step-response))
+- [x] Camera-to-motion latency benchmark: 225 ms median, mostly hand top speed and camera
+      frame rate ([results](docs/hardware.md#camera-to-motion-latency))
 - [ ] Force sensor zero calibration and grasp detection
 - [ ] MuJoCo digital twin of the hand, with actuator parameters fitted to measured step
       responses (system identification) and a sim-vs-real comparison

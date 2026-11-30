@@ -107,7 +107,9 @@ class Camera:
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
         self.cap.set(cv2.CAP_PROP_FPS, fps)
-        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        # One buffer makes the driver drop every other frame (30 -> 15 fps); with two, the
+        # grab thread still always waits for a fresh frame, so nothing queues up.
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
         self._frame: np.ndarray | None = None
         self._t = 0.0
         self._seq = 0

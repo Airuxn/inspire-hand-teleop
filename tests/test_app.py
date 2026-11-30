@@ -61,9 +61,12 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     assert log_text(win).count("commanded  400 -> measured  400") == 6
 
     assert pump(qapp, lambda: win.step_btn.isEnabled())
+    assert win.step_finger_combo.currentText() == "All actuators"
     win.step_btn.click()
     assert pump(qapp, lambda: log_text(win).count("Routine finished.") == 2)
-    assert "step 1000 ->  200" in log_text(win)
+    assert "close dead/rise ms" in log_text(win)
+    (measurement,) = (tmp_path / "measurements").glob("step_response_*.csv")
+    assert len(measurement.read_text().splitlines()) > 18 * 10  # 6 actuators x 3 speeds
 
     assert pump(qapp, lambda: win.calib_open_btn.isEnabled())
     win.calib_open_btn.click()
@@ -92,6 +95,16 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
         ),
     )
     assert "Pause" in win.teleop_btn.text()
+
+    win.latency_seconds = 0.5
+    assert pump(qapp, lambda: win.latency_btn.isEnabled())
+    win.latency_btn.click()
+    assert pump(qapp, lambda: "Saved raw latency data" in log_text(win))
+    assert "No full open/close movements" in log_text(win), "a still photo never opens/closes"
+    (latency_csv,) = (tmp_path / "measurements").glob("latency_*.csv")
+    kinds = {line.split(",")[0] for line in latency_csv.read_text().splitlines()[1:]}
+    assert {"raw", "smoothed", "actual"} <= kinds
+    assert win.session.link is not None and win.session.link.recorder is None
 
     win.smooth_slider.setValue(100)
     assert win.session.filter.min_cutoff == pytest.approx(0.3)

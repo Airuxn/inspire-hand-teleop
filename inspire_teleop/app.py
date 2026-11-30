@@ -46,7 +46,8 @@ from .driver import (
     find_ch340_ports,
     list_serial_ports,
 )
-from .routines import finger_test, step_response
+from .latency import analyze
+from .routines import SWEEP_SPEEDS, finger_test, step_sweep, write_step_csv
 from .session import (
     CALIBRATION_HINTS,
     CALIBRATION_POSES,
@@ -176,6 +177,8 @@ class MainWindow(QMainWindow):
         self.bridge.routine_done.connect(self._routine_done)
         self.history: deque[tuple[float, float, float]] = deque()
         self._last_snapshot = Snapshot()
+        self.latency_seconds = 10
+        self._latency_end = 0.0
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -274,12 +277,30 @@ class MainWindow(QMainWindow):
         hint.setStyleSheet(f"color:{MUTED}")
         self.test_btn = QPushButton("Test fingers one by one")
         self.test_btn.clicked.connect(self._finger_test)
-        self.step_btn = QPushButton("Measure response time (index)")
+        step_hint = QLabel(
+            "Response time: steps each actuator 1000 → 200 → 1000 and measures dead time and "
+            "10–90 % rise time. Raw samples are saved as CSV."
+        )
+        step_hint.setWordWrap(True)
+        step_hint.setStyleSheet(f"color:{MUTED}")
+        self.step_finger_combo = QComboBox()
+        self.step_finger_combo.addItems(["All actuators", *FINGERS])
+        self.step_speed_combo = QComboBox()
+        self.step_speed_combo.addItems(
+            [f"Speeds {' / '.join(map(str, SWEEP_SPEEDS))}", "Speed slider only"]
+        )
+        step_row = QHBoxLayout()
+        step_row.addWidget(self.step_finger_combo)
+        step_row.addWidget(self.step_speed_combo)
+        self.step_btn = QPushButton("Measure response times")
         self.step_btn.clicked.connect(self._step_test)
         self.clear_btn = QPushButton("Clear error flags")
         self.clear_btn.clicked.connect(self._clear_errors)
-        for w in (hint, self.test_btn, self.step_btn, self.clear_btn):
+        for w in (hint, self.test_btn, step_hint):
             v.addWidget(w)
+        v.addLayout(step_row)
+        v.addWidget(self.step_btn)
+        v.addWidget(self.clear_btn)
         col.addWidget(box)
 
         # 4. calibrate
@@ -361,8 +382,15 @@ class MainWindow(QMainWindow):
         self.teleop_btn.clicked.connect(self._toggle_teleop)
         self.open_btn = QPushButton("Open hand (stops teleoperation)")
         self.open_btn.clicked.connect(self._open_hand)
+        self.latency_btn = QPushButton(f"Measure latency ({self.latency_seconds} s)")
+        self.latency_btn.setToolTip(
+            "With teleoperation running, open and close your whole hand fully, about once per "
+            "second. Times each stage from camera frame to finger motion."
+        )
+        self.latency_btn.clicked.connect(self._latency_benchmark)
         v.addWidget(self.teleop_btn)
         v.addWidget(self.open_btn)
+        v.addWidget(self.latency_btn)
         grid = QGridLayout()
         self.speed_slider = self._slider(grid, 0, "Speed", 100, 1000, self.session.speed)
         self.force_slider = self._slider(grid, 1, "Grip force", 100, 1000, self.session.force)
@@ -498,12 +526,25 @@ class MainWindow(QMainWindow):
         )
 
     def _step_test(self) -> None:
-        self.log("Measuring step response of the index finger...")
+        choice = self.step_finger_combo.currentText()
+        fingers = FINGERS if choice == "All actuators" else [choice]
+        sweep = self.step_speed_combo.currentIndex() == 0
+        speeds = SWEEP_SPEEDS if sweep else (self.speed_slider.value(),)
         self.session.set_motion_limits(self.speed_slider.value(), self.force_slider.value())
+        out = (
+            self.session.calibration_path.parent
+            / "measurements"
+            / f"step_response_{time.strftime('%Y%m%d_%H%M%S')}.csv"
+        )
+        self.log(
+            f"Measuring response times: {len(fingers)} actuator(s) at speed "
+            f"{', '.join(map(str, speeds))}. Keep the hand free to move."
+        )
 
         def routine(hand) -> None:
-            for result in step_response(hand, "index"):
-                self.bridge.message.emit(result.summary())
+            rows = step_sweep(hand, fingers, speeds, report=self.bridge.message.emit)
+            count = write_step_csv(out, rows)
+            self.bridge.message.emit(f"Saved {count} samples to {out}")
 
         self.session.run_routine(
             "response test",
@@ -612,6 +653,32 @@ class MainWindow(QMainWindow):
     def _toggle_teleop(self) -> None:
         self.session.set_teleop(not self.session.teleop_on)
         self.log("Teleoperation started." if self.session.teleop_on else "Teleoperation paused.")
+
+    def _latency_benchmark(self) -> None:
+        if not self.session.start_latency_benchmark():
+            self.log("Start teleoperation first, then measure latency.")
+            return
+        self._latency_end = time.monotonic() + self.latency_seconds
+        self.log(
+            f"Latency benchmark: open and close your whole hand fully, about once per second, "
+            f"for {self.latency_seconds} s."
+        )
+
+    def _finish_latency_benchmark(self) -> None:
+        self._latency_end = 0.0
+        self.latency_btn.setText(f"Measure latency ({self.latency_seconds} s)")
+        recorder = self.session.stop_latency_benchmark()
+        if recorder is None:
+            return
+        for line in analyze(recorder).lines():
+            self.log(line)
+        out = (
+            self.session.calibration_path.parent
+            / "measurements"
+            / f"latency_{time.strftime('%Y%m%d_%H%M%S')}.csv"
+        )
+        recorder.save(out)
+        self.log(f"Saved raw latency data to {out}")
 
     def _open_hand(self) -> None:
         try:
@@ -756,6 +823,14 @@ class MainWindow(QMainWindow):
         else:
             self.teleop_btn.setText("Connect hand and camera first")
         self.teleop_btn.setStyleSheet(style)
+
+        if self._latency_end:
+            left = self._latency_end - time.monotonic()
+            if left <= 0 or not snap.teleop_on:
+                self._finish_latency_benchmark()
+            else:
+                self.latency_btn.setText(f"Open and close your hand… {left:.0f} s")
+        self.latency_btn.setEnabled(snap.teleop_on and not self._latency_end)
 
         def fmt(v: float) -> str:
             return "   –" if np.isnan(v) else f"{v:5.1f}"

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError
+from .latency import LatencyRecorder
 
 LOG_HEADER = (
     ["t", "capture_t", "write_ms"]
@@ -33,6 +34,7 @@ class HandLink(threading.Thread):
         self.deadband = deadband
         self.read_every = read_every
         self.enabled = True
+        self.recorder: LatencyRecorder | None = None
 
         self.actual = np.full(NUM_DOF, np.nan)
         self.forces = np.full(NUM_DOF, np.nan)
@@ -78,6 +80,7 @@ class HandLink(threading.Thread):
                 target, capture_t = self._target, self._target_capture_t
             try:
                 sent_now = False
+                recorder = self.recorder
                 if self.enabled and target is not None and self._should_send(target):
                     t0 = time.monotonic()
                     self.hand.set_angles(target)
@@ -86,10 +89,17 @@ class HandLink(threading.Thread):
                     self.pipeline_ms = (t1 - capture_t) * 1000
                     self._sent = target
                     sent_now = True
-                if cycle % self.read_every == 0:
+                    if recorder is not None:
+                        recorder.add("command", t1, target)
+                slow_cycle = cycle % self.read_every == 0
+                if slow_cycle or recorder is not None:
+                    t0 = time.monotonic()
                     self.actual = np.array(self.hand.get_angles(), dtype=float)
+                    if recorder is not None:
+                        recorder.add("actual", (t0 + time.monotonic()) / 2, self.actual)
+                if slow_cycle:
                     self.forces = np.array(self.hand.get_forces(), dtype=float)
-                if sent_now or cycle % self.read_every == 0:
+                if sent_now or slow_cycle:
                     self._write_log(capture_t)
             except ModbusError as exc:
                 self.errors += 1
