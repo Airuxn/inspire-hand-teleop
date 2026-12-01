@@ -31,7 +31,14 @@ def ensure_model(path: Path = DEFAULT_MODEL_PATH) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         print(f"Downloading hand landmarker model to {path} ...")
         tmp = path.with_suffix(".part")
-        urllib.request.urlretrieve(MODEL_URL, tmp)
+        try:
+            urllib.request.urlretrieve(MODEL_URL, tmp)
+        except OSError as exc:  # URLError, timeouts, disk full
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"could not download the hand tracking model ({exc}). Connect to the internet "
+                f"and start the camera again, or download {MODEL_URL} to {path}."
+            ) from exc
         tmp.rename(path)
     return path
 

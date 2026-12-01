@@ -69,7 +69,8 @@ class HandLink(threading.Thread):
                 self._log_file.close()
             self._log_file = self._log = None
             if path is not None:
-                self._log_file = open(path, "w", newline="")  # noqa: SIM115
+                # line-buffered: rows reach the file as they are logged, not in 128 KB blocks
+                self._log_file = open(path, "w", buffering=1, newline="")  # noqa: SIM115
                 self._log = csv.writer(self._log_file)
                 self._log.writerow(LOG_HEADER)
 

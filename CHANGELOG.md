@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The app no longer fails to open when the hand tracking model cannot be downloaded on the
+  first run (no internet): the log explains what to do and the camera can be started again.
+- The CSV log is line-buffered. On Python 3.14, whose default file buffer grew from 8 KB to
+  128 KB, rows reached the file only every ~14 s and were lost on a crash.
+
+### Changed
+
+- CI also tests Python 3.14.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added

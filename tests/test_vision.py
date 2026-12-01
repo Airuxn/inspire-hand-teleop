@@ -1,5 +1,7 @@
 """End-to-end tests on real hand images: MediaPipe tracking -> retargeting -> actuator angles."""
 
+from pathlib import Path
+
 import cv2
 import numpy as np
 import pytest
@@ -152,3 +154,19 @@ def test_cli_calibration_window_saves_both_poses(still_camera, headless_cv2, tmp
     finally:
         session.close()
     assert (tmp_path / "calib.json").exists()
+
+
+def test_failed_model_download_explains_what_to_do(tmp_path, monkeypatch):
+    import urllib.error
+
+    from inspire_teleop import tracking
+
+    def offline(url, filename):
+        Path(filename).write_bytes(b"partial")
+        raise urllib.error.URLError("Connection refused")
+
+    monkeypatch.setattr(tracking.urllib.request, "urlretrieve", offline)
+    model = tmp_path / "hand_landmarker.task"
+    with pytest.raises(RuntimeError, match="could not download the hand tracking model"):
+        tracking.ensure_model(model)
+    assert list(tmp_path.iterdir()) == [], "no partial file left behind"
