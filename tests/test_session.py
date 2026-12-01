@@ -134,6 +134,22 @@ def test_mock_connect_stream_and_disconnect(session):
     assert session.hand is None and not session.teleop_on
 
 
+@pytest.mark.twin
+def test_simulated_hand_runs_the_twin_when_mujoco_is_installed(session):
+    pytest.importorskip("mujoco")
+    session.connect(None, mock=True)
+    assert wait_until(lambda: session.snapshot().twin)
+    session.set_teleop(True)
+    target = [200, 200, 200, 200, 1000, 1000]
+    session.link.submit(np.array(target), time.monotonic())
+    assert wait_until(lambda: np.allclose(session.hand.get_angles(), target, atol=15))
+    session.disconnect()
+    session.use_twin = False
+    session.connect(None, mock=True)
+    assert not session.twin
+    assert wait_until(lambda: session.snapshot().connected and not session.snapshot().twin)
+
+
 def test_teleop_requires_a_connected_hand(session):
     session.set_teleop(True)
     assert not session.teleop_on

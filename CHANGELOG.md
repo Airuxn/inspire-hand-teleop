@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- App: 3D view of the hand next to the camera, posed from the measured angles of the real or
+  simulated hand; drag to rotate, scroll to zoom. Shown when the `sim` extra is installed,
+  rendered offscreen with EGL.
+- `TwinSerial`: emulated serial port whose actuators are the MuJoCo twin.
+
+### Changed
+
+- With the `sim` extra installed, *Simulated hand* in the app and `run --mock` use the
+  MuJoCo twin (dead time, fitted speeds and end offsets, thumb blocked by closed fingers)
+  instead of the constant-rate simulator. The status line reads *simulated hand (MuJoCo
+  twin)*.
+- `scripts/install_desktop.sh` installs the app with the `sim` extra.
+- CI installs the Mesa EGL driver for the offscreen 3D rendering tests.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added
@@ -202,7 +220,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.0...v0.6.1

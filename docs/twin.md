@@ -10,8 +10,18 @@ were not used for fitting.
 
 ```bash
 uv sync --extra sim                                   # adds mujoco
+uv run --extra sim inspire-teleop app                 # app with the 3D view
 uv run --extra sim python scripts/view_twin.py        # replay a teleop recording in the viewer
 ```
+
+In the app, a 3D view next to the camera poses the model from the measured angles (of the
+real hand, or of the twin with *Simulated hand*). It renders offscreen with
+`MUJOCO_GL=egl`; set `MUJOCO_GL` yourself to use another backend. *Simulated hand* and
+`inspire-teleop run --mock` use `TwinSerial`, an emulated serial port whose actuators are the
+twin, while registers, force zeroing and simulated objects stay as in the constant-rate
+simulator.
+
+![The app with the 3D twin next to the camera](images/app_twin.png)
 
 ```python
 from inspire_teleop.twin.mujoco_twin import DigitalTwin

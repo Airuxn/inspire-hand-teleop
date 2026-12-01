@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -9,8 +10,17 @@ import pytest
 from inspire_teleop import routines, sim_serial
 from inspire_teleop.driver import InspireHand, ModbusRTU
 from inspire_teleop.sim_serial import FakeClock, FakeInspireSerial
+from inspire_teleop.twin import serial as twin_serial
 
 DATA = Path(__file__).parent / "data"
+os.environ.setdefault("MUJOCO_GL", "egl")
+
+
+@pytest.fixture(autouse=True)
+def constant_rate_sim(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulated hands use the exact constant-rate model unless a test is marked `twin`."""
+    if request.node.get_closest_marker("twin") is None:
+        monkeypatch.setattr(twin_serial, "twin_available", lambda: False)
 
 
 @pytest.fixture

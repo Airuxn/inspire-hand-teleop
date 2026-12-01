@@ -101,3 +101,48 @@ class TestDigitalTwin:
         # thumb_bend stops on the fingers instead of reaching 42 (real hand: 565)
         assert blocked.angles[4] > 100
         assert free.angles[4] < 80
+
+    def test_kinematic_pose_matches_the_simulated_pose(self):
+        from inspire_teleop.twin.mujoco_twin import set_pose
+
+        twin = self.make()
+        twin.command([300, 400, 500, 600, 700, 200])
+        twin.step(1.0)
+        posed, still_open = self.make(), self.make()
+        set_pose(posed.model, posed.data, twin.angles)
+        assert posed.data.xpos == pytest.approx(twin.data.xpos, abs=1e-3)
+        set_pose(posed.model, posed.data, [np.nan] * NUM_DOF)
+        assert posed.data.xpos == pytest.approx(still_open.data.xpos, abs=1e-3)
+
+    def test_serial_port_moves_with_twin_dynamics(self):
+        from inspire_teleop.driver import InspireHand, ModbusRTU
+        from inspire_teleop.sim_serial import FakeClock
+        from inspire_teleop.twin.serial import TwinSerial
+
+        clock = FakeClock()
+        hand = InspireHand(ModbusRTU(TwinSerial(clock=clock)))
+        params = load_params()
+        hand.set_angles([200] * 4 + [1000, 1000])
+        clock.sleep(min(p.dead_time for p in params[:4]) / 2)
+        # within the dead time only the joints settling under gravity shows
+        assert hand.get_angles()[:4] == pytest.approx([1000] * 4, abs=3)
+        clock.sleep(1.5)
+        angles = hand.get_angles()
+        assert angles[:4] == pytest.approx([200] * 4, abs=15)
+        assert angles[4:] == pytest.approx([1000, 1000], abs=15)
+
+    def test_renderer_draws_the_pose_and_orbits(self):
+        from inspire_teleop.twin.view import TwinRenderer
+
+        try:
+            renderer = TwinRenderer(160, 120)
+        except Exception as exc:  # no OpenGL context on this machine
+            pytest.skip(f"offscreen rendering unavailable: {exc}")
+        open_img = renderer.render([np.nan] * NUM_DOF)
+        assert open_img.shape == (120, 160, 3) and open_img.any()
+        assert (renderer.render([0] * NUM_DOF) != open_img).any()
+        renderer.orbit(1000, 1000)
+        assert renderer.camera.elevation == -89.0
+        renderer.zoom(-100)
+        assert renderer.camera.distance == 1.0
+        renderer.close()

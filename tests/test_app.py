@@ -8,6 +8,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 
 import inspire_teleop.app as app_module  # noqa: E402
 from inspire_teleop.driver import FINGERS  # noqa: E402
@@ -157,6 +159,67 @@ def test_grasp_status_line(qapp, window):
     win._update_controls(app_module.Snapshot(contact=held, grasping=True, held=held))
     text = win.grasp_status.text()
     assert "Holding an object" in text and "Gentle grip stopped: Index, Thumb bend" in text
+
+
+def test_no_twin_view_without_mujoco(window):
+    assert window.twin_view is None
+
+
+@pytest.mark.twin
+def test_twin_view_follows_the_simulated_hand(qapp, still_camera, tmp_path, monkeypatch):
+    pytest.importorskip("mujoco")
+    still_camera("victory")
+    monkeypatch.setattr(app_module, "list_serial_ports", lambda: [])
+    win = app_module.MainWindow(tmp_path / "calib.json", camera_index=0)
+    win.show()
+    view = win.twin_view
+    assert view is not None
+    if view.renderer is None:
+        win.close()
+        pytest.skip(f"offscreen rendering unavailable: {view.text()}")
+    assert pump(qapp, lambda: not view.pixmap().isNull())
+    open_image = view.pixmap().toImage()
+
+    win.connect_btn.click()
+    assert pump(qapp, lambda: "MuJoCo twin" in win.hand_status.text())
+    hand = win.session.hand
+    assert hand is not None
+    hand.set_angles([0] * 6)
+    assert pump(qapp, lambda: view.pixmap().toImage() != open_image)
+
+    camera = view.renderer.camera
+    azimuth, distance = camera.azimuth, camera.distance
+    center = view.rect().center()
+    left, none = app_module.Qt.MouseButton.LeftButton, app_module.Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(view, left, none, center)
+    QTest.mouseMove(view, center + QPoint(40, 0))
+    QTest.mouseRelease(view, left, none, center)
+    assert camera.azimuth != azimuth
+    view.wheelEvent(WheelUp())
+    assert camera.distance < distance
+    win.close()
+    assert view.renderer is None
+
+
+class WheelUp:
+    def angleDelta(self):
+        return QPoint(0, 120)
+
+
+def test_twin_view_reports_rendering_errors(qapp, monkeypatch):
+    pytest.importorskip("mujoco")
+    from inspire_teleop.twin import view as view_module
+
+    def broken(*args):
+        raise RuntimeError("no EGL display")
+
+    monkeypatch.setattr(view_module, "TwinRenderer", broken)
+    view = app_module.TwinView()
+    assert view.renderer is None and "3D view unavailable" in view.text()
+    view.show_angles(np.full(6, np.nan))
+    view.mouseMoveEvent(None)
+    view.wheelEvent(WheelUp())
+    view.close_renderer()
 
 
 def test_connect_failure_is_reported(qapp, window, monkeypatch):

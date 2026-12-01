@@ -19,6 +19,32 @@ from .motor import MotorModel, MotorParams, load_params
 MODEL_FILE = Path(__file__).with_name("model") / "rh56_right.xml"
 
 
+def load_model(model_file: Path = MODEL_FILE) -> Any:
+    mujoco: Any = importlib.import_module("mujoco")
+    return mujoco.MjModel.from_xml_path(str(model_file))
+
+
+def set_pose(model: Any, data: Any, angles: npt.ArrayLike) -> None:
+    """Pose the hand kinematically from angles in hand units (NaN = open), without physics.
+
+    Driven joints come from the angles, the coupled joints from the equality constraints.
+    """
+    mujoco: Any = importlib.import_module("mujoco")
+    act = [model.actuator(name).id for name in FINGERS]
+    joints = model.actuator_trnid[act, 0]
+    closed = model.actuator_ctrlrange[act, 1]
+    units = np.nan_to_num(np.asarray(angles, float), nan=1000.0)
+    data.qpos[model.jnt_qposadr[joints]] = closed * (1000.0 - np.clip(units, 0, 1000)) / 1000.0
+    # constraints are listed leader-first (thumb_3 before thumb_4, which follows thumb_3)
+    for e in range(model.neq):
+        if model.eq_type[e] != mujoco.mjtEq.mjEQ_JOINT:
+            continue
+        follower = model.jnt_qposadr[model.eq_obj1id[e]]
+        leader = data.qpos[model.jnt_qposadr[model.eq_obj2id[e]]]
+        data.qpos[follower] = np.polyval(model.eq_data[e, 4::-1], leader)
+    mujoco.mj_kinematics(model, data)
+
+
 class DigitalTwin:
     """Simulated right RH56. Commands and angles use hand units (0 = closed, 1000 = open)."""
 
@@ -33,7 +59,7 @@ class DigitalTwin:
         # stubs do not declare MjModel, MjData or mj_step
         mujoco: Any = importlib.import_module("mujoco")
         self._mujoco = mujoco
-        self.model = mujoco.MjModel.from_xml_path(str(model_file))
+        self.model = load_model(model_file)
         self.data = mujoco.MjData(self.model)
         self.dt = float(self.model.opt.timestep)
         self.motor = MotorModel(params if params is not None else load_params(), angles)

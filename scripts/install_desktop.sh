@@ -8,9 +8,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_ID="inspire-hand-teleop"
 
 if [[ "${1:-}" == "--editable" ]]; then
-    uv tool install --force --editable "$REPO"
+    uv tool install --force --editable "$REPO[sim]"
 else
-    uv tool install --force "$REPO"
+    uv tool install --force "$REPO[sim]"
 fi
 
 BIN="$(uv tool dir --bin)/inspire-teleop"

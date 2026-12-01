@@ -51,6 +51,7 @@ from .driver import (
 from .latency import analyze
 from .routines import SWEEP_SPEEDS, hand_check, step_sweep, write_step_csv
 from .session import CALIBRATION_SAMPLES, Snapshot, TeleopSession
+from .twin import serial as twin_serial
 
 ORANGE = QColor(255, 170, 0)
 GREEN = QColor(80, 220, 100)
@@ -90,6 +91,68 @@ class VideoView(QLabel):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
+
+
+class TwinView(QLabel):
+    """3D model of the hand posed from the measured angles; drag to rotate, scroll to zoom."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(300, 300)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setStyleSheet(f"background:#000; color:{MUTED}; font-size:14px; border-radius:6px;")
+        self.setWordWrap(True)
+        self.setToolTip("Digital twin of the hand. Drag to rotate, scroll to zoom.")
+        self.renderer = None
+        self._drag = None
+        self._shown: tuple | None = None
+        try:
+            from .twin.view import TwinRenderer
+
+            self.renderer = TwinRenderer()
+        except Exception as exc:  # no GPU/EGL, missing system libraries
+            self.setText(f"3D view unavailable:\n{exc}")
+
+    def show_angles(self, angles: np.ndarray) -> None:
+        key = (tuple(np.round(angles)), self.width(), self.height())
+        if self.renderer is None or key == self._shown:
+            return
+        self._shown = key
+        rgb = np.ascontiguousarray(self.renderer.render(angles))
+        h, w = rgb.shape[:2]
+        image = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+        self.setPixmap(
+            QPixmap.fromImage(image).scaled(
+                self.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def mousePressEvent(self, event) -> None:
+        self._drag = event.position()
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag = None
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.renderer is None or self._drag is None:
+            return
+        delta = event.position() - self._drag
+        self._drag = event.position()
+        self.renderer.orbit(delta.x(), delta.y())
+        self._shown = None
+
+    def wheelEvent(self, event) -> None:
+        if self.renderer is not None:
+            self.renderer.zoom(event.angleDelta().y() / 120)
+            self._shown = None
+
+    def close_renderer(self) -> None:
+        if self.renderer is not None:
+            self.renderer.close()
+            self.renderer = None
 
 
 class FingerBars(QWidget):
@@ -209,7 +272,12 @@ class MainWindow(QMainWindow):
         self.flow_banner.setVisible(False)
         layout.addWidget(self.flow_banner)
         self.video = VideoView()
-        layout.addWidget(self.video, stretch=3)
+        top = QHBoxLayout()
+        top.addWidget(self.video, stretch=3)
+        self.twin_view = TwinView() if twin_serial.twin_available() else None
+        if self.twin_view is not None:
+            top.addWidget(self.twin_view, stretch=2)
+        layout.addLayout(top, stretch=3)
 
         bottom = QHBoxLayout()
         self.bars = FingerBars()
@@ -741,6 +809,8 @@ class MainWindow(QMainWindow):
             self.video.show_frame(snap.frame if snap.camera_on else None)
         self._last_snapshot = snap
         self.bars.update_values(snap)
+        if self.twin_view is not None:
+            self.twin_view.show_angles(snap.actual)
         self._update_plot(snap)
         self._update_controls(snap)
 
@@ -759,7 +829,9 @@ class MainWindow(QMainWindow):
     def _update_controls(self, snap: Snapshot) -> None:
         connected, busy = snap.connected, bool(snap.busy)
         if connected:
-            source = "simulated hand" if snap.mock else "hand"
+            source = "hand"
+            if snap.mock:
+                source = "simulated hand (MuJoCo twin)" if snap.twin else "simulated hand"
             self.hand_status.setText(f"{_dot('#50dc64')} Connected to {source}")
         else:
             self.hand_status.setText(f"{_dot(MUTED)} Not connected")
@@ -839,6 +911,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.timer.stop()
         self.session.close()
+        if self.twin_view is not None:
+            self.twin_view.close_renderer()
         super().closeEvent(event)
 
 

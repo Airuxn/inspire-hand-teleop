@@ -77,6 +77,8 @@ Optional: install the app with a launcher in the application menu and on the des
 scripts/install_desktop.sh              # or --editable to run from this checkout
 ```
 
+The launcher installs the `sim` extra, so the app opens with the 3D twin view.
+
 The MediaPipe hand model (~8 MB) is downloaded to `~/.cache/inspire-hand-teleop/` on first
 run. Serial access requires membership of the `dialout` group. Wiring, power and register
 details are in [docs/hardware.md](docs/hardware.md).
@@ -92,7 +94,9 @@ uv run inspire-teleop app
 The sidebar walks through five steps:
 
 1. **Connect the hand.** The CH340 adapter is preselected; tick *Simulated hand* to try
-   everything without hardware.
+   everything without hardware. With the `sim` extra installed, the simulated hand is the
+   MuJoCo digital twin and a 3D view of the hand appears next to the camera (see
+   [Digital twin](#digital-twin)).
 2. **Camera.** Starts automatically and shows which hand is tracked.
 3. **Test the hand.** One button: clears error flags, moves each finger in turn (slow, low
    force), then zeroes the force sensors (the hand moves by itself for about 15 s) and reports
@@ -137,8 +141,17 @@ Per-actuator values always follow the hand's order:
 
 ```bash
 uv sync --extra sim                                   # adds MuJoCo
+uv run --extra sim inspire-teleop app                 # app with the 3D view
 uv run --extra sim python scripts/view_twin.py        # replay a teleop recording in the viewer
 ```
+
+With MuJoCo installed, the app shows the hand model next to the camera, posed from the
+measured angles: the real hand's when connected to hardware, the twin's with *Simulated
+hand*. Drag to rotate, scroll to zoom. *Simulated hand* (and `run --mock`) then runs the twin
+instead of the constant-rate simulator, so fingers start after their dead time, move at the
+fitted speeds and the thumb stops on closed fingers.
+
+![The app with the 3D twin next to the camera](docs/images/app_twin.png)
 
 ![MuJoCo twin: open hand, pinch and fist](docs/images/twin.png)
 
@@ -263,8 +276,9 @@ The tests need no hand and no webcam:
   that stop a finger, for gentle grip.
 - **Digital twin**: the fitted actuator model is checked against the recorded step responses
   (RMSE below 35 units per actuator) and for dead time, speed limits and end offsets; the
-  MuJoCo twin follows commands and the thumb stops on the closed fingers. Skipped without
-  the `sim` extra.
+  MuJoCo twin follows commands and the thumb stops on the closed fingers. The simulated
+  hand runs on the twin through the session and the app, and the 3D view renders offscreen
+  (EGL). Skipped without the `sim` extra.
 - **CLI and routines**: `check`, `wiggle`, `step`, `force-zero`, `run`, error messages and
   exit codes.
 

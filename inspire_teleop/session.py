@@ -77,6 +77,7 @@ class Snapshot:
     handedness: str = ""
     connected: bool = False
     mock: bool = False
+    twin: bool = False  # the simulated hand runs the MuJoCo digital twin
     teleop_on: bool = False
     busy: str = ""  # name of a running hardware routine, if any
     target: np.ndarray | None = None
@@ -114,6 +115,9 @@ class TeleopSession:
         self.hand: InspireHand | None = None
         self.link: HandLink | None = None
         self.mock = False
+        # simulated hand: None = the MuJoCo twin when installed, else the constant-rate model
+        self.use_twin: bool | None = None
+        self.twin = False
         self.teleop_on = False
         self.busy = ""
         self.log_path: Path | None = None
@@ -156,10 +160,14 @@ class TeleopSession:
     ) -> int:
         """Open the hand (or a simulated one) and start streaming; returns the hand id."""
         self.disconnect()
+        twin = False
         if mock:
             from .sim_serial import FakeInspireSerial
+            from .twin.serial import TwinSerial, twin_available
 
-            hand = InspireHand(ModbusRTU(FakeInspireSerial(slave_id, latency=True), slave_id))
+            twin = twin_available() if self.use_twin is None else self.use_twin
+            serial = (TwinSerial if twin else FakeInspireSerial)(slave_id, latency=True)
+            hand = InspireHand(ModbusRTU(serial, slave_id))
         else:
             if port is None:
                 raise ValueError("no serial port selected")
@@ -171,7 +179,7 @@ class TeleopSession:
         except ModbusError:
             hand.close()
             raise
-        self.hand, self.mock = hand, mock
+        self.hand, self.mock, self.twin = hand, mock, twin
         self.grip.reset()
         self.link = HandLink(hand, rate_hz=rate_hz, grip=self.grip)
         self.link.enabled = False
@@ -390,6 +398,7 @@ class TeleopSession:
             handedness=obs.handedness if obs else "",
             connected=self.hand is not None,
             mock=self.mock,
+            twin=self.twin,
             teleop_on=self.teleop_on,
             busy=self.busy,
             target=None if self._target is None else self._target.copy(),

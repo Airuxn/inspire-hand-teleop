@@ -74,16 +74,17 @@ class FakeInspireSerial:
         if start is not None and now - start >= FORCE_CALIBRATION_S:
             self._calibration_start = start = None
             self.force_offsets = [0] * NUM_DOF
+        targets, speeds = [], []
         for i in range(NUM_DOF):
             target = self.regs[Reg.ANGLE_SET + 2 * i]
             if start is not None:
                 part = (now - start) / FORCE_CALIBRATION_S
                 fingers_closed = i < 4 and 1 / 3 <= part < 2 / 3
                 target = 590 if i == NUM_DOF - 1 else 30 if fingers_closed else 1000
-            speed = self.regs[Reg.SPEED_SET + 2 * i]
-            max_delta = speed / FULL_STROKE_SECONDS * dt
-            delta = max(-max_delta, min(max_delta, target - self._actual[i]))
-            self._actual[i] += delta
+            targets.append(target)
+            speeds.append(self.regs[Reg.SPEED_SET + 2 * i])
+        self._move(targets, speeds, now, dt)
+        for i, target in enumerate(targets):
             contact = self.objects[i]
             force = 0.0
             if contact is not None and self._actual[i] <= contact:
@@ -91,6 +92,12 @@ class FakeInspireSerial:
                 force = max(0.0, contact - target) * CONTACT_GRAMS_PER_UNIT
             self.regs[Reg.ANGLE_ACT + 2 * i] = int(round(self._actual[i]))
             self.regs[Reg.FORCE_ACT + 2 * i] = int(round(force + self.force_offsets[i])) & 0xFFFF
+
+    def _move(self, targets: list[int], speeds: list[int], now: float, dt: float) -> None:
+        """Advance `self._actual` towards the targets: constant rate, no dead time."""
+        for i, (target, speed) in enumerate(zip(targets, speeds, strict=True)):
+            max_delta = speed / FULL_STROKE_SECONDS * dt
+            self._actual[i] += max(-max_delta, min(max_delta, target - self._actual[i]))
 
     def write(self, data: bytes) -> int:
         if crc16(data[:-2]) != data[-2:] or data[0] != self.slave_id:
