@@ -86,8 +86,9 @@ The sidebar walks through five steps:
 1. **Connect the hand.** The CH340 adapter is preselected; tick *Simulated hand* to try
    everything without hardware.
 2. **Camera.** Starts automatically and shows which hand is tracked.
-3. **Test the hand.** Moves each finger in turn (slow, low force), measures the step response,
-   zeroes the force sensors (the hand moves by itself for about 15 s) and clears error flags.
+3. **Test the hand.** One button: clears error flags, moves each finger in turn (slow, low
+   force), then zeroes the force sensors (the hand moves by itself for about 15 s) and reports
+   the error flags. Tick *Advanced* to measure the step response.
 4. **Calibrate.** One button starts a guided flow through five poses: open hand, fist, thumb
    out, thumb in and pinch (the last three can be skipped). Instructions appear above the camera
    view; each step gives you 5 s to read (or press *I'm ready*), then records by itself after a

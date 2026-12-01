@@ -49,7 +49,7 @@ from .driver import (
     list_serial_ports,
 )
 from .latency import analyze
-from .routines import SWEEP_SPEEDS, finger_test, force_calibration, step_sweep, write_step_csv
+from .routines import SWEEP_SPEEDS, hand_check, step_sweep, write_step_csv
 from .session import CALIBRATION_SAMPLES, Snapshot, TeleopSession
 
 ORANGE = QColor(255, 170, 0)
@@ -279,14 +279,28 @@ class MainWindow(QMainWindow):
         # 3. test
         box = QGroupBox("3  Test the hand")
         v = QVBoxLayout(box)
-        hint = QLabel("Moves each finger slowly, one at a time. Check order and direction.")
+        hint = QLabel(
+            "Open palm, nothing in or near the hand. Takes about 30 s: each finger closes and "
+            "reopens in turn (check order and direction), then the hand zeroes its force "
+            "sensors and moves by itself for about 15 s."
+        )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color:{MUTED}")
-        self.test_btn = QPushButton("Test fingers one by one")
-        self.test_btn.clicked.connect(self._finger_test)
+        self.test_btn = QPushButton("Test the hand")
+        self.test_btn.setMinimumHeight(40)
+        self.test_btn.clicked.connect(self._hand_test)
+        v.addWidget(hint)
+        v.addWidget(self.test_btn)
+
+        self.advanced_check = QCheckBox("Advanced: measure response times")
+        self.advanced_check.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(self.advanced_check)
+        advanced = QWidget()
+        av = QVBoxLayout(advanced)
+        av.setContentsMargins(0, 0, 0, 0)
         step_hint = QLabel(
-            "Response time: steps each actuator 1000 → 200 → 1000 and measures dead time and "
-            "10–90 % rise time. Raw samples are saved as CSV."
+            "Steps each actuator 1000 → 200 → 1000 and measures dead time and 10–90 % rise "
+            "time. Raw samples are saved as CSV."
         )
         step_hint.setWordWrap(True)
         step_hint.setStyleSheet(f"color:{MUTED}")
@@ -301,23 +315,12 @@ class MainWindow(QMainWindow):
         step_row.addWidget(self.step_speed_combo)
         self.step_btn = QPushButton("Measure response times")
         self.step_btn.clicked.connect(self._step_test)
-        zero_hint = QLabel(
-            "Force sensors: zero them with the palm open and nothing touching. The hand then "
-            "moves by itself for about 15 s (fingers close and reopen)."
-        )
-        zero_hint.setWordWrap(True)
-        zero_hint.setStyleSheet(f"color:{MUTED}")
-        self.zero_btn = QPushButton("Zero force sensors")
-        self.zero_btn.clicked.connect(self._zero_forces)
-        self.clear_btn = QPushButton("Clear error flags")
-        self.clear_btn.clicked.connect(self._clear_errors)
-        for w in (hint, self.test_btn, step_hint):
-            v.addWidget(w)
-        v.addLayout(step_row)
-        v.addWidget(self.step_btn)
-        v.addWidget(zero_hint)
-        v.addWidget(self.zero_btn)
-        v.addWidget(self.clear_btn)
+        av.addWidget(step_hint)
+        av.addLayout(step_row)
+        av.addWidget(self.step_btn)
+        advanced.setVisible(False)
+        self.advanced_check.toggled.connect(advanced.setVisible)
+        v.addWidget(advanced)
         col.addWidget(box)
 
         # 4. calibrate
@@ -524,12 +527,12 @@ class MainWindow(QMainWindow):
             return
         self.log(f"Camera {index} started.")
 
-    def _finger_test(self) -> None:
-        self.log("Finger test: each actuator closes to 400 and reopens.")
+    def _hand_test(self) -> None:
+        self.log("Hand test started. Keep the hand clear.")
         self.session.set_motion_limits(300, 300)
         self.session.run_routine(
-            "finger test",
-            lambda hand: finger_test(hand, 400, report=self.bridge.message.emit),
+            "hand test",
+            lambda hand: hand_check(hand, report=self.bridge.message.emit),
             on_done=lambda exc: self.bridge.routine_done.emit(str(exc) if exc else ""),
         )
 
@@ -560,27 +563,12 @@ class MainWindow(QMainWindow):
             on_done=lambda exc: self.bridge.routine_done.emit(str(exc) if exc else ""),
         )
 
-    def _zero_forces(self) -> None:
-        self.session.run_routine(
-            "zeroing force sensors",
-            lambda hand: force_calibration(hand, report=self.bridge.message.emit),
-            on_done=lambda exc: self.bridge.routine_done.emit(str(exc) if exc else ""),
-        )
-
     def _routine_done(self, error: str) -> None:
         self.log(f"Routine failed: {error}" if error else "Routine finished.")
         try:
             self._apply_limits()
         except ModbusError:
             pass
-
-    def _clear_errors(self) -> None:
-        try:
-            self.session.clear_errors()
-            self.log("Error flags cleared.")
-            self._log_errors()
-        except ModbusError as exc:
-            self.log(f"Clear failed: {exc}")
 
     def _start_calibration(self) -> None:
         if self.session.teleop_on:
@@ -776,7 +764,7 @@ class MainWindow(QMainWindow):
         else:
             self.grasp_status.setText(f"{_dot(MUTED)} No contact")
 
-        for btn in (self.test_btn, self.step_btn, self.zero_btn, self.clear_btn, self.open_btn):
+        for btn in (self.test_btn, self.step_btn, self.open_btn):
             btn.setEnabled(connected and not busy)
 
         self._update_calibration_flow(snap)

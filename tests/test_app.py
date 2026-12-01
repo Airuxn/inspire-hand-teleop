@@ -56,11 +56,17 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     assert "Connected to hand id 1 (simulated)" in log_text(win)
 
     assert pump(qapp, lambda: win.test_btn.isEnabled())
+    assert not win.step_btn.isVisible(), "response times stay hidden until Advanced is ticked"
+    win.session.hand.bus.ser.force_offsets = [-10, -3, 5, -48, -51, 130]
     win.test_btn.click()
     assert pump(qapp, lambda: "Routine finished." in log_text(win))
-    assert log_text(win).count("commanded  400 -> measured  400") == 6
+    text = log_text(win)
+    assert text.count("commanded  400 -> measured  400") == 6
+    assert "Force sensors zeroed" in text and "Error flags: none" in text
+    assert win.session.hand.get_forces() == [0] * 6
 
-    assert pump(qapp, lambda: win.step_btn.isEnabled())
+    win.advanced_check.setChecked(True)
+    assert pump(qapp, lambda: win.step_btn.isVisible() and win.step_btn.isEnabled())
     assert win.step_finger_combo.currentText() == "All actuators"
     win.step_btn.click()
     assert pump(qapp, lambda: log_text(win).count("Routine finished.") == 2)
@@ -123,9 +129,6 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     assert not win.session.teleop_on
     win.log_check.setChecked(False)
     assert len(log_file.read_text().splitlines()) > 1
-
-    win.clear_btn.click()
-    assert "Error flags cleared." in log_text(win)
 
     win.connect_btn.click()
     assert pump(qapp, lambda: win.connect_btn.text() == "Connect")

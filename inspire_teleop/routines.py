@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError
+from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError, describe_errors
 
 
 def wait_settled(hand: InspireHand, timeout: float = 4.0, still_for: float = 0.25) -> float:
@@ -103,6 +103,22 @@ def force_calibration(
     result = ForceCalibration(before, hand.get_forces(), back_since - t0)
     report(result.summary())
     return result
+
+
+def hand_check(hand: InspireHand, report: Callable[[str], None] = print) -> list[int]:
+    """Clear error flags, move each actuator in turn, zero the force sensors.
+
+    Returns the error codes read at the end; the palm must be open with nothing in it.
+    """
+    hand.clear_errors()
+    report("1/2  Fingers one by one: each closes to 400 and reopens. Check order and direction.")
+    finger_test(hand, 400, report=report)
+    report("2/2  Force sensors")
+    force_calibration(hand, report=report)
+    errors = hand.get_errors()
+    bad = [f"{f}: {describe_errors(e)}" for f, e in zip(FINGERS, errors, strict=True) if e]
+    report("Error flags: " + ("; ".join(bad) if bad else "none"))
+    return errors
 
 
 @dataclass

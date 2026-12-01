@@ -10,7 +10,7 @@ from conftest import wait_until
 from inspire_teleop import cli
 from inspire_teleop.driver import FINGERS, NUM_DOF, InspireHand
 from inspire_teleop.grasp import GraspConfig, GraspDetector
-from inspire_teleop.routines import force_calibration, wait_settled
+from inspire_teleop.routines import force_calibration, hand_check, wait_settled
 from inspire_teleop.session import TeleopSession
 from inspire_teleop.sim_serial import FakeInspireSerial
 
@@ -95,6 +95,16 @@ def test_force_calibration_waits_for_the_routine_and_zeroes(hand):
     assert 15.0 <= result.seconds < 17.0
     assert "moves by itself" in lines[0] and "zeroed" in lines[1]
     assert hand.get_angles() == [1000] * NUM_DOF
+
+
+def test_hand_check_runs_finger_test_then_zeroing(hand):
+    hand.bus.ser.force_offsets = [0, 0, 0, 0, 0, 90]
+    lines: list[str] = []
+    assert hand_check(hand, report=lines.append) == [0] * NUM_DOF
+    assert lines[0].startswith("1/2") and sum("measured  400" in line for line in lines) == 6
+    assert any(line.startswith("2/2") for line in lines)
+    assert lines[-1] == "Error flags: none"
+    assert hand.get_forces() == [0] * NUM_DOF
 
 
 def test_force_calibration_times_out_if_the_hand_never_moves(hand, monkeypatch):
