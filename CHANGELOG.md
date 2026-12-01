@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- README screenshots regenerated from the current app, with the 3D twin view; README lists
+  the `latency` command, the optional thumb poses of `calibrate`, Python 3.14 and the full
+  project layout.
+
+### Fixed
+
+- `inspire-teleop calibrate --help` names all optional poses (pinch, thumb in, thumb out).
+
 ## [0.9.1] - 2026-12-01
 
 ### Fixed

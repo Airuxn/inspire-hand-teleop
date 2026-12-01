@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Airuxn/inspire-hand-teleop/actions/workflows/ci.yml/badge.svg)](https://github.com/Airuxn/inspire-hand-teleop/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/Airuxn/inspire-hand-teleop/graph/badge.svg)](https://codecov.io/gh/Airuxn/inspire-hand-teleop)
-![Python](https://img.shields.io/badge/python-3.10%20|%203.12%20|%203.13-blue)
+![Python](https://img.shields.io/badge/python-3.10%20|%203.12%20|%203.13%20|%203.14-blue)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
 
 Real-time teleoperation of the **Inspire RH56** dexterous hand from an ordinary webcam:
@@ -20,9 +20,10 @@ connecting, testing, calibrating and teleoperating the hand.
 </p>
 
 ![The app with a simulated hand](docs/images/app.png)
-<sub>The app in simulated-hand mode, fed with a MediaPipe sample image. Orange bars: target
-from the webcam. Green lines: angle measured on the hand. Ring and thumb bend rest against a
-simulated object, so their force (F, in grams) turns green.</sub>
+<sub>The app in simulated-hand mode, fed with a MediaPipe sample image. Next to the camera, the
+MuJoCo twin of the hand in the measured pose. Orange bars: target from the webcam. Green
+lines: angle measured on the hand. Ring and thumb bend rest against a simulated object, so
+their force (F, in grams) turns green.</sub>
 
 ## Status
 
@@ -46,8 +47,8 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 - **Geometric retargeting** from 3D hand landmarks to the hand's 6 actuators, with a
   open + fist calibration per user, optional thumb–index pinch pose for better opposition.
 - **Low-latency driver**: about 5 ms per Modbus request instead of a fixed 200 ms wait.
-- **Desktop app** with live target-vs-measured bars and a history plot, plus a command-line
-  interface for scripting.
+- **Desktop app** with live target-vs-measured bars, a history plot and a 3D view of the
+  hand, plus a command-line interface for scripting.
 - **Hardware tests**: per-finger motion test, step-response measurement, error and
   temperature readout.
 - **Grasp detection** from the fingertip force sensors, after zeroing them with the hand's
@@ -57,7 +58,8 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
   to the measured step responses, validated against teleoperation recordings
   ([docs/twin.md](docs/twin.md)).
 - **Simulated hand** that runs the real driver over an emulated serial port, so everything
-  works without hardware and is covered by tests.
+  works without hardware and is covered by tests. With MuJoCo installed, its actuators are
+  the digital twin.
 - **CSV logging** of targets, measured angles and forces for analysis and system
   identification.
 
@@ -124,7 +126,9 @@ inspire-teleop check                      # read-only: id, angles, forces, tempe
 inspire-teleop wiggle                     # move each actuator in turn (slow, low force)
 inspire-teleop step --finger index        # step response: dead time, rise time -> CSV
 inspire-teleop force-zero                 # zero the force sensors (the hand moves ~15 s)
-inspire-teleop calibrate                  # open hand, fist, optional pinch (S to skip pinch)
+inspire-teleop latency latency_*.csv      # analyze a latency recording saved by the app
+inspire-teleop calibrate                  # open hand, fist, then optional pinch, thumb in,
+                                          # thumb out (S skips an optional pose)
 inspire-teleop run                        # teleoperate in a minimal keyboard-driven window
 inspire-teleop run --mock                 # same, with a simulated hand
 inspire-teleop run --log run.csv --record demo.mp4
@@ -236,15 +240,20 @@ inspire_teleop/
   sim_serial.py  emulated hand for --mock and tests
   tracking.py    webcam capture and MediaPipe hand landmarks
   retarget.py    landmarks -> actuator features, calibration
+  pinch.py       pinch detection and the pinch assist grasp sequence
   filters.py     One Euro filter
   link.py        fixed-rate hand link thread with CSV logging
   grasp.py       contact and grasp detection from the force sensors
   session.py     camera -> tracking -> retargeting -> hand pipeline
+  calibration_flow.py  guided calibration steps of the app
   routines.py    finger test, step response and force sensor zeroing
+  latency.py     camera-to-motion latency recording and analysis
   app.py         Qt desktop app
   teleop.py      minimal OpenCV window for `run` and `calibrate`
   cli.py         `inspire-teleop` command line
-  twin/          digital twin: fitted actuator model, MuJoCo model and DigitalTwin
+  assets/        app icon
+  twin/          digital twin: fitted actuator model, MuJoCo model, DigitalTwin, the
+                 emulated serial port on the twin and the app's 3D rendering
 scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison
 tests/           unit, vision and headless app tests (no hardware or webcam needed)
 docs/            hardware notes, digital twin, measured data and images
@@ -279,10 +288,10 @@ The tests need no hand and no webcam:
   MuJoCo twin follows commands and the thumb stops on the closed fingers. The simulated
   hand runs on the twin through the session and the app, and the 3D view renders offscreen
   (EGL). Skipped without the `sim` extra.
-- **CLI and routines**: `check`, `wiggle`, `step`, `force-zero`, `run`, error messages and
-  exit codes.
+- **CLI and routines**: `ports`, `check`, `wiggle`, `step`, `force-zero`, `latency`, `run`,
+  error messages and exit codes.
 
-CI runs lint and type checks, then the tests with coverage on Python 3.10, 3.12 and 3.13;
+CI runs lint and type checks, then the tests with coverage on Python 3.10, 3.12, 3.13 and 3.14;
 the coverage table is shown in each run's summary and uploaded to
 [Codecov](https://codecov.io/gh/Airuxn/inspire-hand-teleop).
 
@@ -327,7 +336,7 @@ Chandrakant Kshirsagar (MIT License, included in that folder).
 ## 🙏 Acknowledgments
 
 - [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)
-  — hand tracking; the screenshot uses one of its sample images
+  — hand tracking; the screenshots use one of its sample images
 - G. Casiez, N. Roussel, D. Vogel, *1€ Filter*, CHI 2012 — smoothing of the actuator targets
 - [MuJoCo](https://mujoco.org/) — physics of the digital twin
 - [rh56dfx_description](https://github.com/ookkshirsagar/rh56dfx_description) by Omkar

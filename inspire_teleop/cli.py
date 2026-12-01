@@ -217,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "calibrate",
-        help="record open hand, fist and optional thumb-index pinch from the webcam",
+        help="record open hand and fist, then optional pinch, thumb in and thumb out (S skips)",
     )
     vision_args(p)
     p.set_defaults(func=cmd_calibrate)
