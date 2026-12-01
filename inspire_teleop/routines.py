@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .driver import FINGERS, NUM_DOF, InspireHand
+from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError
 
 
 def wait_settled(hand: InspireHand, timeout: float = 4.0, still_for: float = 0.25) -> float:
@@ -47,6 +47,62 @@ def finger_test(
         )
         hand.open_all()
         wait_settled(hand)
+
+
+@dataclass
+class ForceCalibration:
+    before: list[int]  # force readings with the hand open, before zeroing
+    after: list[int]
+    seconds: float
+
+    def summary(self) -> str:
+        rows = [f"{'':14s}{'before':>8s}{'after':>8s}"]
+        rows += [
+            f"{finger:14s}{b:8d}{a:8d}"
+            for finger, b, a in zip(FINGERS, self.before, self.after, strict=True)
+        ]
+        return "\n".join([f"Force sensors zeroed in {self.seconds:.1f} s (grams):", *rows])
+
+
+def force_calibration(
+    hand: InspireHand,
+    report: Callable[[str], None] = print,
+    timeout: float = 30.0,
+    back_for: float = 1.0,
+) -> ForceCalibration:
+    """Zero the force sensors with the hand's own routine and wait until it has finished.
+
+    The hand moves by itself during the routine, so it is done once the actuators have left
+    the open pose and have been back within 50 units of it for `back_for` seconds. Near the end
+    the hand does not answer for about 0.5 s (timeouts and a corrupt frame), which is skipped.
+    """
+    hand.open_all()
+    wait_settled(hand)
+    before, start = hand.get_forces(), hand.get_angles()
+    report("Zeroing force sensors: the hand moves by itself for about 15 s. Keep it clear.")
+    hand.start_force_calibration()
+    t0 = time.monotonic()
+    moved, back_since = False, None
+    while (now := time.monotonic()) - t0 < timeout:
+        time.sleep(0.05)
+        try:
+            angles = hand.get_angles()
+        except ModbusError:
+            back_since = None
+            continue
+        away = max(abs(a - b) for a, b in zip(angles, start, strict=True)) > 50
+        moved = moved or away
+        if away or not moved:
+            back_since = None
+        elif back_since is None:
+            back_since = now
+        elif now - back_since >= back_for:
+            break
+    else:
+        raise RuntimeError(f"force calibration did not finish within {timeout:.0f} s")
+    result = ForceCalibration(before, hand.get_forces(), back_since - t0)
+    report(result.summary())
+    return result
 
 
 @dataclass

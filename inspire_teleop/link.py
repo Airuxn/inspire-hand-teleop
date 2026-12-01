@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError
+from .grasp import GraspDetector
 from .latency import LatencyRecorder
 
 LOG_HEADER = (
@@ -17,6 +18,8 @@ LOG_HEADER = (
     + [f"target_{f}" for f in FINGERS]
     + [f"actual_{f}" for f in FINGERS]
     + [f"force_{f}" for f in FINGERS]
+    + [f"contact_{f}" for f in FINGERS]
+    + ["grasping"]
 )
 
 
@@ -38,6 +41,7 @@ class HandLink(threading.Thread):
 
         self.actual = np.full(NUM_DOF, np.nan)
         self.forces = np.full(NUM_DOF, np.nan)
+        self.grasp = GraspDetector()
         self.write_ms = float("nan")
         self.pipeline_ms = float("nan")
         self.errors = 0
@@ -99,6 +103,7 @@ class HandLink(threading.Thread):
                         recorder.add("actual", (t0 + time.monotonic()) / 2, self.actual)
                 if slow_cycle:
                     self.forces = np.array(self.hand.get_forces(), dtype=float)
+                    self.grasp.update(self.forces)
                 if sent_now or slow_cycle:
                     self._write_log(capture_t)
             except ModbusError as exc:
@@ -122,6 +127,8 @@ class HandLink(threading.Thread):
                 + [f"{v:.0f}" for v in tgt]
                 + [f"{v:.0f}" for v in self.actual]
                 + [f"{v:.0f}" for v in self.forces]
+                + [int(c) for c in self.grasp.contact]
+                + [int(self.grasp.grasping)]
             )
 
     def _should_send(self, target: np.ndarray) -> bool:

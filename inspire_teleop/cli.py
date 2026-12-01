@@ -18,7 +18,7 @@ from .driver import (
     list_serial_ports,
 )
 from .latency import LatencyRecorder, analyze
-from .routines import SWEEP_SPEEDS, finger_test, step_sweep, write_step_csv
+from .routines import SWEEP_SPEEDS, finger_test, force_calibration, step_sweep, write_step_csv
 
 DEFAULT_CALIBRATION = Path.home() / ".config" / "inspire-hand-teleop" / "calibration.json"
 
@@ -90,6 +90,11 @@ def cmd_wiggle(args: argparse.Namespace) -> None:
     with _open_hand(args) as hand:
         finger_test(hand, args.depth)
         print("Done. Each finger should have closed partly and reopened, in the order above.")
+
+
+def cmd_force_zero(args: argparse.Namespace) -> None:
+    with _open_hand(args) as hand:
+        force_calibration(hand)
 
 
 def cmd_step(args: argparse.Namespace) -> None:
@@ -184,6 +189,13 @@ def build_parser() -> argparse.ArgumentParser:
     hand_args(p)
     p.add_argument("--depth", type=int, default=400, help="angle to close to (0 = fully closed)")
     p.set_defaults(func=cmd_wiggle, speed=300, force=300)
+
+    p = sub.add_parser(
+        "force-zero",
+        help="zero the force sensors (palm open, nothing touching; the hand moves for ~15 s)",
+    )
+    hand_args(p)
+    p.set_defaults(func=cmd_force_zero)
 
     p = sub.add_parser("step", help="measure step response (dead time, rise time) per actuator")
     hand_args(p)

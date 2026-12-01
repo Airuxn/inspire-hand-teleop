@@ -81,6 +81,8 @@ class Snapshot:
     target: np.ndarray | None = None
     actual: np.ndarray = field(default_factory=lambda: np.full(NUM_DOF, np.nan))
     forces: np.ndarray = field(default_factory=lambda: np.full(NUM_DOF, np.nan))
+    contact: np.ndarray = field(default_factory=lambda: np.zeros(NUM_DOF, dtype=bool))
+    grasping: bool = False
     fps: float = 0.0
     write_ms: float = float("nan")
     pipeline_ms: float = float("nan")
@@ -227,7 +229,7 @@ class TeleopSession:
     def run_routine(
         self,
         name: str,
-        routine: Callable[[InspireHand], None],
+        routine: Callable[[InspireHand], object],
         on_done: Callable[[Exception | None], None] = lambda exc: None,
     ) -> None:
         """Run a blocking hardware routine (e.g. finger test) on its own thread."""
@@ -397,6 +399,7 @@ class TeleopSession:
         )
         if link is not None:
             snap.actual, snap.forces = link.actual.copy(), link.forces.copy()
+            snap.contact, snap.grasping = link.grasp.contact.copy(), link.grasp.grasping
             snap.write_ms, snap.pipeline_ms = link.write_ms, link.pipeline_ms
             snap.bus_errors, snap.last_error = link.errors, link.last_error
         with self._lock:

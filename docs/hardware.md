@@ -24,6 +24,7 @@ with a single request of quantity 6.
 
 | Register | Address | Content |
 |---|---|---|
+| `FORCE_SENSOR_CALIB` | 1009 | write 1: force sensor zeroing; the hand moves ([below](#force-sensors)) |
 | `ANGLE_SET` | 1486 | target angle, 0 (closed) … 1000 (open) |
 | `FORCE_SET` | 1498 | force threshold 0 … 1000 |
 | `SPEED_SET` | 1522 | speed 0 … 1000 |
@@ -153,5 +154,46 @@ A step ends once the actuator has held still for 0.3 s (timeout 5 s). The app sa
 sample to `~/.config/inspire-hand-teleop/measurements/step_response_<time>.csv` with columns
 `actuator, speed, target, t_since_command, angle`.
 
-At rest with the hand fully open, the force readings were not zero (−51 … 117), so a force
-sensor zero calibration is needed before force values are used for grasp detection.
+## Force sensors
+
+Measured on 2026-12-01 with `scripts/force_probe.py` (speed 300, force 500, 74 samples/s).
+Raw data in [`data/`](data/): `force_zero_2026-12-01.csv`, `force_close_free_2026-12-01.csv`,
+`force_close_deodorant_2026-12-01.csv`.
+
+**Zero offsets.** With the hand open and nothing touching, the readings were constant
+(standard deviation 0 over 745 samples) but not zero:
+
+| | little | ring | middle | index | thumb bend | thumb rotate |
+|---|---|---|---|---|---|---|
+| before zeroing (g) | −10 | −3 | 5 | −48 | −51 | 130 |
+| after zeroing (g) | 1 | 0 | 1 | −2 | 4 | 0 |
+
+**Zeroing moves the hand.** Writing 1 to `FORCE_SENSOR_CALIB` starts a routine of about 15 s:
+the thumb rotates to about 590, the four fingers close to about 30 and reopen, the thumb bends
+to about 100, then everything returns open. About 13.6 s in, the hand does not answer for
+about 0.5 s (four timeouts and one frame with a bad CRC). The palm must be open with nothing
+in it. `force_calibration()` in `routines.py` (app: *Zero force sensors*, CLI:
+`inspire-teleop force-zero`) waits until the hand is back open for 1 s and skips the silent
+period; on the hand it finished in 14.1 s.
+
+**Free closing versus holding an object** (after zeroing, four fingers and thumb bend to 0):
+
+| | Free closing, max \|force\| | Holding a deodorant bottle |
+|---|---|---|
+| little | 40 g | 296 … 321 g |
+| ring | 31 g | 973 … 996 g |
+| middle | 13 g | 635 … 640 g |
+| index | 26 g | 833 … 844 g |
+| thumb bend | 76 g | 379 … 380 g |
+| thumb rotate (not moving) | 27 g | 130 … 138 g |
+
+Grasp detection (`grasp.py`) therefore marks contact from 150 g and releases below 100 g, on
+the five bending actuators; thumb rotate is left out because it reads force while standing
+still. A grasp is thumb bend plus at least one finger in contact. Replaying both recordings:
+no contact during free closing, a grasp in every sample while holding the bottle.
+
+On contact the angle stops and the force rises from about 30 g to over 100 g within about
+40 ms. `STATUS` never reported 3 (reached force) in these recordings: it showed 1 (grasping)
+while holding and 2 (reached target) about 1 s later, so detection uses the force readings.
+Readings went above the force limit setting: the ring finger reached 1048 g with `FORCE_SET`
+at 500.

@@ -1,0 +1,129 @@
+import csv
+import time
+from pathlib import Path
+from typing import cast
+
+import numpy as np
+import pytest
+from conftest import wait_until
+
+from inspire_teleop import cli
+from inspire_teleop.driver import FINGERS, NUM_DOF, InspireHand
+from inspire_teleop.grasp import GraspConfig, GraspDetector
+from inspire_teleop.routines import force_calibration, wait_settled
+from inspire_teleop.session import TeleopSession
+from inspire_teleop.sim_serial import FakeInspireSerial
+
+DOCS_DATA = Path(__file__).parent.parent / "docs" / "data"
+THUMB_BEND, INDEX = FINGERS.index("thumb_bend"), FINGERS.index("index")
+
+
+def replay(name: str) -> list[tuple[str, bool, np.ndarray]]:
+    """Run a recording from scripts/force_probe.py through the detector, sample by sample."""
+    det = GraspDetector()
+    out = []
+    with (DOCS_DATA / name).open() as f:
+        for row in csv.DictReader(f):
+            forces = np.array([float(row[f"force_{f}"]) for f in FINGERS])
+            out.append((row["phase"], det.update(forces), det.contact.copy()))
+    return out
+
+
+def test_closing_on_nothing_never_detects_contact():
+    samples = replay("force_close_free_2026-12-01.csv")
+    assert {phase for phase, _, _ in samples} == {"open", "closing", "holding", "opening"}
+    assert not any(contact.any() for _, _, contact in samples)
+
+
+def test_holding_a_bottle_is_a_grasp_with_every_finger_in_contact():
+    samples = replay("force_close_deodorant_2026-12-01.csv")
+    holding = [(g, c) for phase, g, c in samples if phase == "holding"]
+    assert holding and all(g and c[:5].all() for g, c in holding)
+    assert not any(g for phase, g, _ in samples if phase == "open")
+    assert not samples[-1][1], "contact ends once the hand has reopened"
+
+
+def test_hysteresis_and_unknown_readings():
+    det = GraspDetector(GraspConfig(contact_on=150, contact_off=100))
+    forces = np.zeros(NUM_DOF)
+    forces[INDEX] = 140
+    det.update(forces)
+    assert not det.contact[INDEX]
+    forces[INDEX] = 160
+    det.update(forces)
+    forces[INDEX] = 120
+    det.update(forces)
+    assert det.contact[INDEX], "stays in contact above the release threshold"
+    det.update(np.full(NUM_DOF, np.nan))
+    assert det.contact[INDEX], "a missing reading keeps the last state"
+    forces[INDEX] = 90
+    det.update(forces)
+    assert not det.contact[INDEX]
+
+
+def test_grasp_needs_thumb_and_a_finger():
+    det = GraspDetector()
+    forces = np.zeros(NUM_DOF)
+    forces[INDEX] = 400
+    assert not det.update(forces)
+    forces[THUMB_BEND] = 400
+    assert det.update(forces)
+    forces[INDEX] = 0
+    assert not det.update(forces)
+    rotate_only = np.zeros(NUM_DOF)
+    rotate_only[FINGERS.index("thumb_rotate")] = 1000
+    det.reset()
+    det.update(rotate_only)
+    assert not det.contact.any(), "thumb rotation never counts as contact"
+
+
+def test_simulated_object_stops_the_finger_and_reports_force(hand):
+    hand.bus.ser.objects[INDEX] = 300
+    hand.set_angles([0] * NUM_DOF)
+    wait_settled(hand)
+    assert hand.get_angles()[INDEX] == 300
+    assert hand.get_forces()[INDEX] == 600
+    assert hand.get_forces()[FINGERS.index("ring")] == 0
+
+
+def test_force_calibration_waits_for_the_routine_and_zeroes(hand):
+    hand.bus.ser.force_offsets = [-10, -3, 5, -48, -51, 130]
+    lines: list[str] = []
+    result = force_calibration(hand, report=lines.append)
+    assert result.before == [-10, -3, 5, -48, -51, 130]
+    assert result.after == [0] * NUM_DOF
+    assert 15.0 <= result.seconds < 17.0
+    assert "moves by itself" in lines[0] and "zeroed" in lines[1]
+    assert hand.get_angles() == [1000] * NUM_DOF
+
+
+def test_force_calibration_times_out_if_the_hand_never_moves(hand, monkeypatch):
+    monkeypatch.setattr(InspireHand, "start_force_calibration", lambda self: None)
+    with pytest.raises(RuntimeError, match="did not finish"):
+        force_calibration(hand, report=lambda _: None, timeout=3.0)
+
+
+def test_cli_force_zero_mock(clock, capsys):
+    cli.main(["force-zero", "--mock"])
+    assert "Force sensors zeroed" in capsys.readouterr().out
+
+
+def test_session_reports_grasp_and_logs_contact(tmp_path):
+    session = TeleopSession(tmp_path / "calib.json")
+    try:
+        log = tmp_path / "run.csv"
+        session.set_logging(log)
+        session.connect(None, mock=True)
+        assert session.hand is not None and session.link is not None
+        fake = cast(FakeInspireSerial, session.hand.bus.ser)
+        fake.objects[INDEX] = fake.objects[THUMB_BEND] = 400
+        session.set_teleop(True)
+        session.link.submit(np.zeros(NUM_DOF), time.monotonic())
+        assert wait_until(lambda: session.snapshot().grasping)
+        assert session.snapshot().contact[[INDEX, THUMB_BEND]].all()
+        session.set_logging(None)
+        rows = list(csv.DictReader(log.open()))
+        assert rows[-1]["grasping"] == "1" and rows[-1]["contact_index"] == "1"
+        assert rows[-1]["contact_ring"] == "0"
+    finally:
+        session.close()

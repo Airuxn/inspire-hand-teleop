@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-01
+
+### Added
+
+- Force sensor zeroing: *Zero force sensors* in the app, `inspire-teleop force-zero` on the
+  command line. It runs the hand's own calibration (register 1009), which moves the hand for
+  about 15 s, and waits until the hand is back open. Rest readings went from −51 … 130 g to
+  −2 … 4 g.
+- Grasp detection (`grasp.py`): contact from 150 g, released below 100 g, on the five bending
+  actuators; a grasp is thumb bend plus at least one finger. The app shows contact and grasp
+  state, and the CSV log has `contact_<actuator>` and `grasping` columns.
+- `scripts/force_probe.py`: rest, zeroing and closing recordings (free or around an object).
+  The recordings behind the thresholds are in `docs/data/force_*_2026-12-01.csv`.
+- The simulated hand emulates the force calibration routine and objects that stop a finger
+  and produce a force.
+
 ## [0.5.0] - 2026-11-30
 
 ### Changed
@@ -140,7 +156,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.2.0...v0.3.0

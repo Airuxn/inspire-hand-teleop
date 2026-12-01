@@ -49,7 +49,7 @@ from .driver import (
     list_serial_ports,
 )
 from .latency import analyze
-from .routines import SWEEP_SPEEDS, finger_test, step_sweep, write_step_csv
+from .routines import SWEEP_SPEEDS, finger_test, force_calibration, step_sweep, write_step_csv
 from .session import CALIBRATION_SAMPLES, Snapshot, TeleopSession
 
 ORANGE = QColor(255, 170, 0)
@@ -100,10 +100,12 @@ class FingerBars(QWidget):
         self.target: np.ndarray | None = None
         self.actual = np.full(NUM_DOF, np.nan)
         self.forces = np.full(NUM_DOF, np.nan)
+        self.contact = np.zeros(NUM_DOF, dtype=bool)
         self.setMinimumSize(360, 220)
 
     def update_values(self, snap: Snapshot) -> None:
         self.target, self.actual, self.forces = snap.target, snap.actual, snap.forces
+        self.contact = snap.contact
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -118,7 +120,8 @@ class FingerBars(QWidget):
         p.drawText(
             QRectF(0, 0, w, 18),
             Qt.AlignmentFlag.AlignLeft,
-            "Closure per actuator   (orange = webcam target, green = measured, F = force)",
+            "Closure per actuator   (orange = webcam target, green = measured, "
+            "F = force in g, green F = contact)",
         )
         for i in range(NUM_DOF):
             x = slot * i + (slot - bar_w) / 2
@@ -140,7 +143,7 @@ class FingerBars(QWidget):
             label_rect = QRectF(slot * i, bottom + 4, slot, 34)
             p.drawText(label_rect, Qt.AlignmentFlag.AlignHCenter, FINGER_LABELS[i])
             if not np.isnan(self.forces[i]):
-                p.setPen(QColor(MUTED))
+                p.setPen(GREEN if self.contact[i] else QColor(MUTED))
                 p.drawText(
                     QRectF(slot * i, 22, slot, 18),
                     Qt.AlignmentFlag.AlignHCenter,
@@ -298,12 +301,22 @@ class MainWindow(QMainWindow):
         step_row.addWidget(self.step_speed_combo)
         self.step_btn = QPushButton("Measure response times")
         self.step_btn.clicked.connect(self._step_test)
+        zero_hint = QLabel(
+            "Force sensors: zero them with the palm open and nothing touching. The hand then "
+            "moves by itself for about 15 s (fingers close and reopen)."
+        )
+        zero_hint.setWordWrap(True)
+        zero_hint.setStyleSheet(f"color:{MUTED}")
+        self.zero_btn = QPushButton("Zero force sensors")
+        self.zero_btn.clicked.connect(self._zero_forces)
         self.clear_btn = QPushButton("Clear error flags")
         self.clear_btn.clicked.connect(self._clear_errors)
         for w in (hint, self.test_btn, step_hint):
             v.addWidget(w)
         v.addLayout(step_row)
         v.addWidget(self.step_btn)
+        v.addWidget(zero_hint)
+        v.addWidget(self.zero_btn)
         v.addWidget(self.clear_btn)
         col.addWidget(box)
 
@@ -406,6 +419,8 @@ class MainWindow(QMainWindow):
         self.pinch_status = QLabel()
         self.pinch_status.setStyleSheet(f"color:{MUTED}")
         v.addWidget(self.pinch_status)
+        self.grasp_status = QLabel()
+        v.addWidget(self.grasp_status)
         self.log_check = QCheckBox("Log targets and measurements to CSV")
         self.log_check.toggled.connect(self._toggle_logging)
         v.addWidget(self.log_check)
@@ -542,6 +557,13 @@ class MainWindow(QMainWindow):
         self.session.run_routine(
             "response test",
             routine,
+            on_done=lambda exc: self.bridge.routine_done.emit(str(exc) if exc else ""),
+        )
+
+    def _zero_forces(self) -> None:
+        self.session.run_routine(
+            "zeroing force sensors",
+            lambda hand: force_calibration(hand, report=self.bridge.message.emit),
             on_done=lambda exc: self.bridge.routine_done.emit(str(exc) if exc else ""),
         )
 
@@ -746,8 +768,15 @@ class MainWindow(QMainWindow):
         gap = "–" if np.isnan(snap.pinch_gap) else f"{snap.pinch_gap:.2f}"
         enter = self.session.pinch.config.enter_gap
         self.pinch_status.setText(f"Pinch: {phase_text} · tip gap {gap} (pinch below {enter:.2f})")
+        touching = [FINGER_LABELS[i].replace("\n", " ") for i in np.flatnonzero(snap.contact)]
+        if snap.grasping:
+            self.grasp_status.setText(f"{_dot('#50dc64')} Holding an object")
+        elif touching:
+            self.grasp_status.setText(f"{_dot('#ffaa00')} Contact: {', '.join(touching)}")
+        else:
+            self.grasp_status.setText(f"{_dot(MUTED)} No contact")
 
-        for btn in (self.test_btn, self.step_btn, self.clear_btn, self.open_btn):
+        for btn in (self.test_btn, self.step_btn, self.zero_btn, self.clear_btn, self.open_btn):
             btn.setEnabled(connected and not busy)
 
         self._update_calibration_flow(snap)

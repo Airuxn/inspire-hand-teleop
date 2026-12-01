@@ -206,6 +206,14 @@ class InspireHand:
     def clear_errors(self) -> None:
         self.bus.write_register(Reg.CLEAR_ERROR, 1)
 
+    def start_force_calibration(self) -> None:
+        """Start the hand's own force sensor zeroing; returns at once.
+
+        The palm must be open with nothing touching it. The hand then moves by itself for about
+        15 s (thumb rotates in, fingers close and reopen, thumb bends) and ends open again.
+        """
+        self.bus.write_register(Reg.FORCE_SENSOR_CALIB, 1)
+
     def open_all(self) -> None:
         self.set_angles([ANGLE_MAX] * NUM_DOF)
 

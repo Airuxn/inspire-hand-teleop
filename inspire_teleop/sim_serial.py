@@ -14,6 +14,10 @@ from .driver import NUM_DOF, READ_HOLDING, WRITE_MULTIPLE, WRITE_SINGLE, Reg, cr
 
 FULL_STROKE_SECONDS = 0.8  # time for a full 0..1000 stroke at speed 1000
 SIMULATED_TRANSFER_S = 0.002
+# During force calibration the real hand keeps the thumb rotated in, and closes and reopens the
+# four fingers in between.
+FORCE_CALIBRATION_S = 15.0
+CONTACT_GRAMS_PER_UNIT = 2.0  # simulated force per angle unit the target lies past an object
 # ERROR, STATUS and TEMP hold one byte per actuator at consecutive addresses; the real hand
 # serves each as its own register, so reads in this area step by 1 address instead of 2.
 BYTE_AREA = range(Reg.ERROR, Reg.TEMP + NUM_DOF)
@@ -56,18 +60,37 @@ class FakeInspireSerial:
         self._actual = [1000.0] * NUM_DOF
         self._last_step = self.clock.monotonic()
         self._out = bytearray()
+        # Angle at which each actuator touches a simulated object (None = nothing in the way).
+        self.objects: list[float | None] = [None] * NUM_DOF
+        # Raw sensor readings with nothing touching, until a force calibration zeroes them.
+        self.force_offsets = [0] * NUM_DOF
+        self._calibration_start: float | None = None
 
     def _step(self) -> None:
         now = self.clock.monotonic()
         dt = now - self._last_step
         self._last_step = now
+        start = self._calibration_start
+        if start is not None and now - start >= FORCE_CALIBRATION_S:
+            self._calibration_start = start = None
+            self.force_offsets = [0] * NUM_DOF
         for i in range(NUM_DOF):
             target = self.regs[Reg.ANGLE_SET + 2 * i]
+            if start is not None:
+                part = (now - start) / FORCE_CALIBRATION_S
+                fingers_closed = i < 4 and 1 / 3 <= part < 2 / 3
+                target = 590 if i == NUM_DOF - 1 else 30 if fingers_closed else 1000
             speed = self.regs[Reg.SPEED_SET + 2 * i]
             max_delta = speed / FULL_STROKE_SECONDS * dt
             delta = max(-max_delta, min(max_delta, target - self._actual[i]))
             self._actual[i] += delta
+            contact = self.objects[i]
+            force = 0.0
+            if contact is not None and self._actual[i] <= contact:
+                self._actual[i] = contact
+                force = max(0.0, contact - target) * CONTACT_GRAMS_PER_UNIT
             self.regs[Reg.ANGLE_ACT + 2 * i] = int(round(self._actual[i]))
+            self.regs[Reg.FORCE_ACT + 2 * i] = int(round(force + self.force_offsets[i])) & 0xFFFF
 
     def write(self, data: bytes) -> int:
         if crc16(data[:-2]) != data[-2:] or data[0] != self.slave_id:
@@ -82,6 +105,8 @@ class FakeInspireSerial:
         elif func == WRITE_SINGLE:
             address, value = struct.unpack(">HH", data[2:6])
             self.regs[address] = value
+            if address == Reg.FORCE_SENSOR_CALIB and value == 1:
+                self._calibration_start = self.clock.monotonic()
             body = data[:6]
         elif func == WRITE_MULTIPLE:
             address, count = struct.unpack(">HH", data[2:6])

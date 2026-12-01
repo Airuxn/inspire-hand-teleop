@@ -46,6 +46,8 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
   interface for scripting.
 - **Hardware tests**: per-finger motion test, step-response measurement, error and
   temperature readout.
+- **Grasp detection** from the fingertip force sensors, after zeroing them with the hand's
+  own calibration routine.
 - **Simulated hand** that runs the real driver over an emulated serial port, so everything
   works without hardware and is covered by tests.
 - **CSV logging** of targets, measured angles and forces for analysis and system
@@ -85,7 +87,7 @@ The sidebar walks through five steps:
    everything without hardware.
 2. **Camera.** Starts automatically and shows which hand is tracked.
 3. **Test the hand.** Moves each finger in turn (slow, low force), measures the step response,
-   and clears error flags.
+   zeroes the force sensors (the hand moves by itself for about 15 s) and clears error flags.
 4. **Calibrate.** One button starts a guided flow through five poses: open hand, fist, thumb
    out, thumb in and pinch (the last three can be skipped). Instructions appear above the camera
    view; each step gives you 5 s to read (or press *I'm ready*), then records by itself after a
@@ -96,7 +98,8 @@ The sidebar walks through five steps:
 
    ![Calibration step 2 of 5: instructions above the camera view](docs/images/calibration.png)
 5. **Teleoperate.** Start/pause, open the hand, adjust speed, grip force and smoothing, and
-   optionally log to CSV.
+   optionally log to CSV. Below the pinch status the app shows which fingers touch something
+   and whether the hand holds an object; contact forces turn green in the bars.
 
 ### Command line
 
@@ -105,6 +108,7 @@ inspire-teleop ports                      # list serial ports, mark the CH340 ad
 inspire-teleop check                      # read-only: id, angles, forces, temperatures, errors
 inspire-teleop wiggle                     # move each actuator in turn (slow, low force)
 inspire-teleop step --finger index        # step response: dead time, rise time -> CSV
+inspire-teleop force-zero                 # zero the force sensors (the hand moves ~15 s)
 inspire-teleop calibrate                  # open hand, fist, optional pinch (S to skip pinch)
 inspire-teleop run                        # teleoperate in a minimal keyboard-driven window
 inspire-teleop run --mock                 # same, with a simulated hand
@@ -187,8 +191,9 @@ inspire_teleop/
   retarget.py    landmarks -> actuator features, calibration
   filters.py     One Euro filter
   link.py        fixed-rate hand link thread with CSV logging
+  grasp.py       contact and grasp detection from the force sensors
   session.py     camera -> tracking -> retargeting -> hand pipeline
-  routines.py    finger test and step response
+  routines.py    finger test, step response and force sensor zeroing
   app.py         Qt desktop app
   teleop.py      minimal OpenCV window for `run` and `calibrate`
   cli.py         `inspire-teleop` command line
@@ -235,7 +240,8 @@ the coverage table is shown in each run's summary and uploaded to
 - [x] Pinch assist: fixed thumb pose, index closes once the thumb is in place; pinch detected
       at any hand angle
 - [x] Guided calibration in one flow
-- [ ] Force sensor zero calibration and grasp detection
+- [x] Force sensor zero calibration and grasp detection, thresholds from free-closing and
+      object recordings ([results](docs/hardware.md#force-sensors))
 - [ ] MuJoCo digital twin of the hand, with actuator parameters fitted to measured step
       responses (system identification) and a sim-vs-real comparison
 - [ ] Record teleoperated demonstrations (camera + actions) and train imitation-learning /
