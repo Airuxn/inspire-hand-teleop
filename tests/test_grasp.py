@@ -8,7 +8,7 @@ import pytest
 from conftest import wait_until
 
 from inspire_teleop import cli
-from inspire_teleop.driver import FINGERS, NUM_DOF, InspireHand
+from inspire_teleop.driver import FINGERS, NUM_DOF, InspireHand, ModbusError
 from inspire_teleop.grasp import GraspConfig, GraspDetector, GripLimiter
 from inspire_teleop.routines import force_calibration, hand_check, wait_settled
 from inspire_teleop.session import TeleopSession
@@ -128,6 +128,20 @@ def test_hand_check_runs_finger_test_then_zeroing(hand):
     assert any(line.startswith("2/2") for line in lines)
     assert lines[-1] == "Error flags: none"
     assert hand.get_forces() == [0] * NUM_DOF
+
+
+def test_force_calibration_skips_the_moment_the_hand_does_not_answer(hand, monkeypatch):
+    real_get_angles, calls = InspireHand.get_angles, [0]
+
+    def flaky(self):
+        calls[0] += 1
+        if 100 <= calls[0] < 110:  # silent for a few polls, like the real hand near the end
+            raise ModbusError("timeout: expected 2 bytes, got 0")
+        return real_get_angles(self)
+
+    monkeypatch.setattr(InspireHand, "get_angles", flaky)
+    result = force_calibration(hand, report=lambda _: None)
+    assert calls[0] > 110 and result.after == [0] * NUM_DOF
 
 
 def test_force_calibration_times_out_if_the_hand_never_moves(hand, monkeypatch):

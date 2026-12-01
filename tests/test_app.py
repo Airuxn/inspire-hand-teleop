@@ -3,6 +3,7 @@
 import os
 import time
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -141,6 +142,21 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     win.camera_btn.click()
     assert pump(qapp, lambda: "Camera off" in win.camera_status.text())
     win.grab()  # renders bars, plot and video view
+
+
+def test_grasp_status_line(qapp, window):
+    win = window
+    contact = np.zeros(6, dtype=bool)
+    win._update_controls(app_module.Snapshot())
+    assert "No contact" in win.grasp_status.text()
+    contact[FINGERS.index("index")] = True
+    win._update_controls(app_module.Snapshot(contact=contact))
+    assert "Contact: Index" in win.grasp_status.text()
+    held = contact.copy()
+    held[FINGERS.index("thumb_bend")] = True
+    win._update_controls(app_module.Snapshot(contact=held, grasping=True, held=held))
+    text = win.grasp_status.text()
+    assert "Holding an object" in text and "Gentle grip stopped: Index, Thumb bend" in text
 
 
 def test_connect_failure_is_reported(qapp, window, monkeypatch):
