@@ -141,6 +141,9 @@ little, ring, middle and index; "thumb" is thumb_bend and thumb_rotate (medians)
 - **All steps ended within 19 units of the target.** thumb_rotate stops at 980–986 when opening
   and dips to 182–186 when closing at speeds 600 and 1000.
 
+The [digital twin](twin.md) fits an actuator model to these steps (dead time, speed limit,
+end offset per actuator) and compares it with teleoperation recordings.
+
 ### Measuring the step response
 
 In the app, step 3 **Measure response times** (or `inspire-teleop step --finger all --speeds

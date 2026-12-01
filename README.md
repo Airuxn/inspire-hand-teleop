@@ -29,8 +29,9 @@ simulated object, so their force (F, in grams) turns green.</sub>
 Tested on a physical Inspire RH56 over a CH340 RS485 adapter: communication, finger tests,
 webcam teleoperation, pinch assist, force sensor zeroing, grasp detection and gentle grip
 work. Modbus latency, actuator step response, camera-to-motion latency and the force sensors
-are measured ([hardware notes](docs/hardware.md#measurements)). See the
-[changelog](CHANGELOG.md).
+are measured ([hardware notes](docs/hardware.md#measurements)). A MuJoCo digital twin with
+actuators fitted to those measurements follows recorded teleoperation with a mean error of
+39–40 units out of 1000 ([digital twin](docs/twin.md)). See the [changelog](CHANGELOG.md).
 
 ## Why
 
@@ -52,6 +53,9 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 - **Grasp detection** from the fingertip force sensors, after zeroing them with the hand's
   own calibration routine, and an optional **gentle grip** that stops each finger at a force
   limit so soft objects are not crushed.
+- **MuJoCo digital twin** of the right RH56: actuator dead time, speed and end offsets fitted
+  to the measured step responses, validated against teleoperation recordings
+  ([docs/twin.md](docs/twin.md)).
 - **Simulated hand** that runs the real driver over an emulated serial port, so everything
   works without hardware and is covered by tests.
 - **CSV logging** of targets, measured angles and forces for analysis and system
@@ -128,6 +132,18 @@ image, the robot hand holds its last pose.
 
 Per-actuator values always follow the hand's order:
 `little, ring, middle, index, thumb_bend, thumb_rotate`.
+
+### Digital twin
+
+```bash
+uv sync --extra sim                                   # adds MuJoCo
+uv run --extra sim python scripts/view_twin.py        # replay a teleop recording in the viewer
+```
+
+![MuJoCo twin: open hand, pinch and fist](docs/images/twin.png)
+
+`DigitalTwin` takes the same commands as the hand (angles 0–1000 and a speed) and reports
+angles in the same units. Model, fit and the sim-vs-real comparison: [docs/twin.md](docs/twin.md).
 
 ## How it works
 
@@ -215,14 +231,16 @@ inspire_teleop/
   app.py         Qt desktop app
   teleop.py      minimal OpenCV window for `run` and `calibrate`
   cli.py         `inspire-teleop` command line
+  twin/          digital twin: fitted actuator model, MuJoCo model and DigitalTwin
+scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison
 tests/           unit, vision and headless app tests (no hardware or webcam needed)
-docs/            hardware notes and images
+docs/            hardware notes, digital twin, measured data and images
 ```
 
 ## Development
 
 ```bash
-uv sync
+uv sync --extra sim
 uv run pytest --cov                                   # tests + coverage (fails below 85%)
 uv run ruff check . && uv run ruff format --check .   # lint and formatting
 uv run pyright                                        # static type check
@@ -243,6 +261,10 @@ The tests need no hand and no webcam:
 - **Force and grasp**: the recorded free-closing and bottle-grasp data are replayed through
   the grasp detector; the emulated hand runs the force zeroing routine and simulates objects
   that stop a finger, for gentle grip.
+- **Digital twin**: the fitted actuator model is checked against the recorded step responses
+  (RMSE below 35 units per actuator) and for dead time, speed limits and end offsets; the
+  MuJoCo twin follows commands and the thumb stops on the closed fingers. Skipped without
+  the `sim` extra.
 - **CLI and routines**: `check`, `wiggle`, `step`, `force-zero`, `run`, error messages and
   exit codes.
 
@@ -265,8 +287,9 @@ the coverage table is shown in each run's summary and uploaded to
 - [x] Guided calibration in one flow
 - [x] Force sensor zero calibration and grasp detection, thresholds from free-closing and
       object recordings ([results](docs/hardware.md#force-sensors))
-- [ ] MuJoCo digital twin of the hand, with actuator parameters fitted to measured step
+- [x] MuJoCo digital twin of the hand, with actuator parameters fitted to measured step
       responses (system identification) and a sim-vs-real comparison
+      ([results](docs/twin.md))
 - [ ] Record teleoperated demonstrations (camera + actions) and train imitation-learning /
       VLA grasp policies
 - [ ] RL grasping in simulation, transferred to the physical hand
@@ -280,7 +303,10 @@ This project is licensed under the [PolyForm Noncommercial License 1.0.0](https:
 The MediaPipe hand landmarker model is downloaded on first run and remains subject to its
 upstream license (see the
 [model card](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)). The
-sample hand images in `tests/data` come from the MediaPipe project (Apache License 2.0).
+sample hand images in `tests/data` come from the MediaPipe project (Apache License 2.0). The
+hand meshes and kinematics in `inspire_teleop/twin/model` are converted from
+[rh56dfx_description](https://github.com/ookkshirsagar/rh56dfx_description) by Omkar
+Chandrakant Kshirsagar (MIT License, included in that folder).
 
 ---
 
@@ -289,6 +315,9 @@ sample hand images in `tests/data` come from the MediaPipe project (Apache Licen
 - [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker)
   — hand tracking; the screenshot uses one of its sample images
 - G. Casiez, N. Roussel, D. Vogel, *1€ Filter*, CHI 2012 — smoothing of the actuator targets
+- [MuJoCo](https://mujoco.org/) — physics of the digital twin
+- [rh56dfx_description](https://github.com/ookkshirsagar/rh56dfx_description) by Omkar
+  Chandrakant Kshirsagar — RH56DFX URDF and meshes the twin is built from
 - [uv](https://docs.astral.sh/uv/) — packaging and dependency management
 
 ---

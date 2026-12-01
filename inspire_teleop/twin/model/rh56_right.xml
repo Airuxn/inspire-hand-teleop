@@ -1,0 +1,333 @@
+<mujoco model="inspire_rh56_right">
+  <compiler angle="radian" meshdir="meshes/"/>
+
+  <option timestep="0.001" integrator="implicitfast"/>
+
+  <visual>
+    <headlight ambient="0.4 0.4 0.4" diffuse="0.6 0.6 0.6"/>
+  </visual>
+
+  <asset>
+    <mesh name="right_wrist_base_link" file="right_wrist_base_link.STL"/>
+    <mesh name="right_wrist_yaw" file="right_wrist_yaw.STL"/>
+    <mesh name="right_hand_base" file="right_hand_base.STL"/>
+    <mesh name="right_thumb_1" file="right_thumb_1.STL"/>
+    <mesh name="right_thumb_2" file="right_thumb_2.STL"/>
+    <mesh name="right_thumb_rubber_1" file="right_thumb_rubber_1.STL"/>
+    <mesh name="right_thumb_3" file="right_thumb_3.STL"/>
+    <mesh name="right_thumb_rubber_2" file="right_thumb_rubber_2.STL"/>
+    <mesh name="right_thumb_4" file="right_thumb_4.STL"/>
+    <mesh name="right_thumb_rubber_3" file="right_thumb_rubber_3.STL"/>
+    <mesh name="right_thumb_pad" file="right_thumb_pad.STL"/>
+    <mesh name="right_thumb_tip" file="right_thumb_tip.STL"/>
+    <mesh name="right_index_1" file="right_index_1.STL"/>
+    <mesh name="right_index_rubber_1" file="right_index_rubber_1.STL"/>
+    <mesh name="right_index_2" file="right_index_2.STL"/>
+    <mesh name="right_index_rubber_2" file="right_index_rubber_2.STL"/>
+    <mesh name="right_index_pad" file="right_index_pad.STL"/>
+    <mesh name="right_index_tip" file="right_index_tip.STL"/>
+    <mesh name="right_middle_1" file="right_middle_1.STL"/>
+    <mesh name="right_middle_rubber_1" file="right_middle_rubber_1.STL"/>
+    <mesh name="right_middle_2" file="right_middle_2.STL"/>
+    <mesh name="right_middle_rubber_2" file="right_middle_rubber_2.STL"/>
+    <mesh name="right_middle_pad" file="right_middle_pad.STL"/>
+    <mesh name="right_middle_tip" file="right_middle_tip.STL"/>
+    <mesh name="right_ring_1" file="right_ring_1.STL"/>
+    <mesh name="right_ring_rubber_1" file="right_ring_rubber_1.STL"/>
+    <mesh name="right_ring_2" file="right_ring_2.STL"/>
+    <mesh name="right_ring_rubber_2" file="right_ring_rubber_2.STL"/>
+    <mesh name="right_ring_pad" file="right_ring_pad.STL"/>
+    <mesh name="right_ring_tip" file="right_ring_tip.STL"/>
+    <mesh name="right_little_1" file="right_little_1.STL"/>
+    <mesh name="right_little_rubber_1" file="right_little_rubber_1.STL"/>
+    <mesh name="right_little_2" file="right_little_2.STL"/>
+    <mesh name="right_little_rubber_2" file="right_little_rubber_2.STL"/>
+    <mesh name="right_little_pad" file="right_little_pad.STL"/>
+    <mesh name="right_little_tip" file="right_little_tip.STL"/>
+    <mesh name="right_palm" file="right_palm.STL"/>
+  </asset>
+
+  <worldbody>
+    <camera name="front" pos="0 -0.45 0.12" quat="0.707107 0.707107 0 0"/>
+    <light pos="0 -0.3 0.6" dir="0 0.371391 -0.928477"/>
+    <body name="hand_root">
+      <body name="wrist_base_link">
+        <inertial pos="0.00191999 -2.17535e-08 0.0332315" quat="0.700125 -0.0988423 -0.0988309 0.700205" mass="0.0695039" diaginertia="3.10215e-05 3.03925e-05 2.85071e-05"/>
+        <geom name="wrist_base_link" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_wrist_base_link"/>
+        <body name="wrist_yaw" pos="-0.0055 0 0.0785" quat="0.499998 0.5 0.500002 0.5">
+          <inertial pos="3.75516e-11 0.00545898 0.013192" quat="0.987096 0.160131 0 0" mass="0.00277891" diaginertia="2.26417e-07 1.5404e-07 1.04411e-07"/>
+          <geom name="wrist_yaw" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_wrist_yaw"/>
+          <body name="hand_base" pos="-0.015 0 0.0055" quat="0.707108 -2.50194e-10 0.707105 -2.50194e-10">
+            <inertial pos="0.00186701 0.0342513 0.0144069" quat="0.729042 0.684407 0.00916162 0.00103753" mass="0.175357" diaginertia="0.000329538 0.00021383 0.000194236"/>
+            <geom name="hand_base" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_hand_base"/>
+            <body name="thumb_1" pos="-0.0153 0.0343 0.0364" quat="0 0 -0.707107 -0.707107">
+              <inertial pos="0.000675361 0.00433554 -0.0050878" quat="0.619086 0.751082 -0.181482 -0.140258" mass="0.00485415" diaginertia="2.13426e-07 1.7068e-07 1.24203e-07"/>
+              <joint name="thumb_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.31038" actuatorfrcrange="-10 10" armature="0.0001"/>
+              <geom name="thumb_1" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_thumb_1"/>
+              <body name="thumb_2" pos="0.0107038 0.00903759 -0.0065" quat="0.430459 0.430459 -0.560986 -0.560986">
+                <inertial pos="-0.0217021 0.0140073 0.00802386" quat="0.25286 0.660095 -0.253379 0.660405" mass="0.0111973" diaginertia="9.41384e-06 7.26919e-06 2.75232e-06"/>
+                <joint name="thumb_2_joint" pos="0 0 0" axis="0 0 -1" range="0 0.523477" actuatorfrcrange="-10 10" armature="0.0001"/>
+                <geom name="thumb_2" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_thumb_2"/>
+                <body name="thumb_rubber_1" pos="-0.0130466 0.0313856 0.00799913" quat="0.626091 -0.324021 0.632616 0.320651">
+                  <inertial pos="5.25124e-05 -0.00265158 -0.00524157" quat="0.490552 0.504049 -0.50914 0.496054" mass="0.00149071" diaginertia="2.26751e-07 1.88771e-07 8.67625e-08"/>
+                  <geom name="thumb_rubber_1" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_thumb_rubber_1"/>
+                </body>
+                <body name="thumb_3" pos="-0.0415839 0.0375081 0.0005">
+                  <inertial pos="-0.00916389 -0.00021369 0.00750029" quat="0.332177 0.624151 -0.332302 0.624235" mass="0.00637737" diaginertia="8.41965e-07 8.28429e-07 4.38482e-07"/>
+                  <joint name="thumb_3_joint" pos="0 0 0" axis="0 0 -1" range="0 0.606844" actuatorfrcrange="-10 10" armature="0.0001"/>
+                  <geom name="thumb_3" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_thumb_3"/>
+                  <body name="thumb_rubber_2" pos="-0.00507003 0.0118736 0.00749999" quat="0.606877 -0.35677 0.617697 0.350521">
+                    <inertial pos="0.000157141 0.00288557 -0.00905406" quat="0.693154 0.128728 -0.140745 0.695095" mass="0.000712293" diaginertia="5.5385e-08 4.20916e-08 3.09536e-08"/>
+                    <geom name="thumb_rubber_2" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_thumb_rubber_2"/>
+                  </body>
+                  <body name="thumb_4" pos="-0.018393 0.013222 0.0015">
+                    <inertial pos="-0.00556382 0.00321786 0.00598762" quat="0.286816 0.659399 -0.254187 0.646775" mass="0.000889838" diaginertia="4.65754e-08 4.46093e-08 1.11211e-08"/>
+                    <joint name="thumb_4_joint" pos="0 0 0" axis="0 0 -1" range="0 0.430866" actuatorfrcrange="-10 10" armature="0.0001"/>
+                    <geom name="thumb_4" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_thumb_4"/>
+                    <body name="thumb_rubber_3" pos="-0.001618 0.009709 0.006" quat="0.670215 -0.207993 0.682522 0.204241">
+                      <inertial pos="0.000133678 0.0024979 -0.00737807" quat="0.458414 0.530036 -0.538368 0.468057" mass="0.00232428" diaginertia="1.18146e-07 1.1739e-07 6.60575e-08"/>
+                      <geom name="thumb_rubber_3" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_thumb_rubber_3"/>
+                      <body name="thumb_pad" pos="1.97306e-05 0.00787684 -0.00108765" quat="0.98694 -0.160832 -0.00896506 -0.00145361">
+                        <inertial pos="-3.17864e-08 -0.00152836 -0.00140607" quat="0.48801 0.511709 -0.511709 0.48801" mass="0.000138969" diaginertia="5.08155e-10 3.8838e-10 2.47601e-10"/>
+                        <geom name="thumb_pad" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_thumb_pad"/>
+                      </body>
+                      <body name="thumb_tip" pos="0.000137071 0.0150376 -0.00754156" quat="0.781737 -0.623483 -0.0124502 -0.00131895">
+                        <inertial pos="-2.47506e-05 0.00144636 -0.00180326" quat="0.58073 0.411437 -0.4061 0.573198" mass="0.0001711" diaginertia="6.08093e-10 5.03277e-10 3.47906e-10"/>
+                        <geom name="thumb_tip" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_thumb_tip"/>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="index_1" pos="0.00194533 0.10413 0.0481178" quat="0 0 -1 0">
+              <inertial pos="0.00046151 0.0116512 0.00590005" quat="0.699887 0.699878 -0.100898 -0.100741" mass="0.00313594" diaginertia="5.31711e-07 5.22966e-07 1.21645e-07"/>
+              <joint name="index_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.34428" actuatorfrcrange="-10 10" armature="0.0001"/>
+              <geom name="index_1" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_index_1"/>
+              <body name="index_rubber_1" pos="0.010962 0.015475 0.0058991" quat="0.706716 -0.0235083 0.706716 0.0235057">
+                <inertial pos="4.12806e-07 -0.000277557 -0.00810726" quat="0.540393 0.841413 -0.000115247 7.4017e-05" mass="0.00100751" diaginertia="9.52706e-08 8.74166e-08 5.82981e-08"/>
+                <geom name="index_rubber_1" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_index_rubber_1"/>
+              </body>
+              <body name="index_2" pos="0.0071189 0.031334 0.0008">
+                <inertial pos="0.000846427 0.0159697 0.00510099" quat="0.588244 0.392267 -0.588369 0.392324" mass="0.0032926" diaginertia="9.31351e-07 9.15636e-07 1.50855e-07"/>
+                <joint name="index_2_joint" pos="0 0 0" axis="0 0 -1" range="-0.15 1.59562" actuatorfrcrange="-10 10" armature="0.0001"/>
+                <geom name="index_2" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_index_2"/>
+                <body name="index_rubber_2" pos="0.0070147 0.012486 0.0050557" quat="0.705682 0.0448698 0.705978 -0.0399316">
+                  <inertial pos="-3.58356e-06 0.0158538 -0.000683081" quat="0.466168 0.534123 -0.531677 0.463378" mass="0.00119003" diaginertia="1.39625e-07 1.35901e-07 2.10798e-08"/>
+                  <geom name="index_rubber_2" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_index_rubber_2"/>
+                  <body name="index_pad" pos="3.00244e-05 0.0237882 0.00562166" quat="0.999393 0.0348381 -2.81148e-05 -0.000180143">
+                    <inertial pos="-4.72676e-06 -0.00107359 -0.000867323" quat="-0.0407614 0.705931 -0.0407614 0.705931" mass="4.91581e-05" diaginertia="1.11738e-10 6.94234e-11 5.55788e-11"/>
+                    <geom name="index_pad" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_index_pad"/>
+                  </body>
+                  <body name="index_tip" pos="1.30217e-05 0.031221 0.00245735" quat="0.593573 -0.387458 -0.384283 -0.591501">
+                    <inertial pos="-0.000856665 1.72386e-08 -0.00102184" quat="0.43454 0.43454 -0.557831 0.557831" mass="4.85812e-05" diaginertia="9.66799e-11 7.05896e-11 4.34289e-11"/>
+                    <geom name="index_tip" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_index_tip"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="middle_1" pos="0.00224533 0.1047 0.0288" quat="0 0 1 0">
+              <inertial pos="0.000461537 0.0116516 0.00589995" quat="0.527366 0.471071 -0.527354 0.471036" mass="0.00313594" diaginertia="1.46954e-06 1.41488e-06 4.21053e-07"/>
+              <joint name="middle_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.34428" actuatorfrcrange="-10 10" armature="0.0001"/>
+              <geom name="middle_1" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_middle_1"/>
+              <body name="middle_rubber_1" pos="0.010962 0.015475 0.0059" quat="0.706716 -0.0235083 0.706716 0.0235057">
+                <inertial pos="5.03351e-07 -0.000277152 -0.00810673" quat="0.54045 0.841376 -0.000122398 9.52694e-05" mass="0.00100745" diaginertia="9.52604e-08 8.74086e-08 5.82962e-08"/>
+                <geom name="middle_rubber_1" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_middle_rubber_1"/>
+              </body>
+              <body name="middle_2" pos="0.0071189 0.031334 0.0008">
+                <inertial pos="0.00141024 0.0172293 0.005101" quat="0.588732 0.391529 -0.588858 0.391594" mass="0.01005" diaginertia="1.17275e-06 1.15522e-06 1.64094e-07"/>
+                <joint name="middle_2_joint" pos="0 0 0" axis="0 0 -1" range="-0.15 1.59562" actuatorfrcrange="-10 10" armature="0.0001"/>
+                <geom name="middle_2" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_middle_2"/>
+                <body name="middle_rubber_2" pos="0.0072845 0.012518 0.0050018" quat="0.705017 0.0543216 0.705285 -0.050728">
+                  <inertial pos="-7.78661e-06 0.0179696 -0.000804224" quat="0.472704 0.530435 -0.525872 0.467599" mass="0.00130488" diaginertia="1.80866e-07 1.7686e-07 2.31842e-08"/>
+                  <geom name="middle_rubber_2" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_middle_rubber_2"/>
+                  <body name="middle_pad" pos="5.25438e-05 0.0275018 0.00545982" quat="0.999997 -0.00258983 -6.77975e-08 2.61783e-05">
+                    <inertial pos="-9.14565e-06 -0.000840646 -0.000949484" quat="0 0.707107 0 0.707107" mass="5.07972e-05" diaginertia="1.05507e-10 7.44595e-11 4.94396e-11"/>
+                    <geom name="middle_pad" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_middle_pad"/>
+                  </body>
+                  <body name="middle_tip" pos="2.14439e-05 0.0347938 0.00223431" quat="0.604406 -0.372813 -0.367007 -0.60084">
+                    <inertial pos="-0.000704283 1.67839e-08 -0.00102507" quat="0.401363 0.401363 -0.582158 0.582158" mass="4.91006e-05" diaginertia="9.67826e-11 7.16375e-11 4.40426e-11"/>
+                    <geom name="middle_tip" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_middle_tip"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="ring_1" pos="0.00224533 0.104505 0.00956298" quat="0 0 0.999849 -0.017359">
+              <inertial pos="0.00046153 0.0116516 0.00589997" quat="0.527363 0.471066 -0.527357 0.471041" mass="0.00881199" diaginertia="1.46954e-06 1.41488e-06 4.21053e-07"/>
+              <joint name="ring_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.34428" actuatorfrcrange="-10 10" armature="0.0001"/>
+              <geom name="ring_1" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_ring_1"/>
+              <body name="ring_rubber_1" pos="0.010962 0.015475 0.0059" quat="0.706716 -0.0235083 0.706716 0.0235057">
+                <inertial pos="5.2156e-07 -0.000277119 -0.00810659" quat="0.54046 0.84137 -0.000109198 9.20507e-05" mass="0.00100745" diaginertia="9.52591e-08 8.74073e-08 5.82961e-08"/>
+                <geom name="ring_rubber_1" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_ring_rubber_1"/>
+              </body>
+              <body name="ring_2" pos="0.0071189 0.031334 0.0008">
+                <inertial pos="0.000846434 0.0159697 0.00510098" quat="0.588235 0.392253 -0.588378 0.392338" mass="0.00925229" diaginertia="9.31349e-07 9.15636e-07 1.50855e-07"/>
+                <joint name="ring_2_joint" pos="0 0 0" axis="0 0 -1" range="-0.15 1.59562" actuatorfrcrange="-10 10" armature="0.0001"/>
+                <geom name="ring_2" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_ring_2"/>
+                <body name="ring_rubber_2" pos="0.00685339 0.0123693 0.0050852" quat="0.705438 0.048546 0.706043 -0.0387654">
+                  <inertial pos="3.86139e-06 0.0158538 -0.00068307" quat="0.463234 0.531564 -0.534236 0.466311" mass="0.00119005" diaginertia="1.39627e-07 1.35902e-07 2.10799e-08"/>
+                  <geom name="ring_rubber_2" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_ring_rubber_2"/>
+                  <body name="ring_pad" pos="-3.19252e-05 0.0237882 0.00562165" quat="0.999393 0.034838 3.28898e-05 0.000205893">
+                    <inertial pos="4.93672e-06 -0.00107359 -0.000867322" quat="-0.0407614 0.705931 -0.0407614 0.705931" mass="4.91581e-05" diaginertia="1.11737e-10 6.94234e-11 5.5579e-11"/>
+                    <geom name="ring_pad" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_ring_pad"/>
+                  </body>
+                  <body name="ring_tip" pos="-1.40578e-05 0.031221 0.00245735" quat="0.591447 -0.384193 -0.387547 -0.593627">
+                    <inertial pos="-0.000856665 1.84559e-08 -0.00102184" quat="0.43454 0.43454 -0.557831 0.557831" mass="4.85812e-05" diaginertia="9.668e-11 7.05896e-11 4.34289e-11"/>
+                    <geom name="ring_tip" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_ring_tip"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="little_1" pos="0.00224533 0.103304 -0.00963748" quat="0 0 0.998678 -0.0514092">
+              <inertial pos="0.000461536 0.0116516 0.00589997" quat="0.527361 0.471065 -0.527358 0.471043" mass="0.008812" diaginertia="1.46954e-06 1.41488e-06 4.21053e-07"/>
+              <joint name="little_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.34428" actuatorfrcrange="-10 10" armature="0.0001"/>
+              <geom name="little_1" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_little_1"/>
+              <body name="little_rubber_1" pos="0.010962 0.015475 0.0059" quat="0.706716 -0.0235083 0.706716 0.0235057">
+                <inertial pos="5.2018e-07 -0.000277125 -0.0081066" quat="0.540457 0.841371 -0.000110601 9.19661e-05" mass="0.00100745" diaginertia="9.52596e-08 8.74078e-08 5.82963e-08"/>
+                <geom name="little_rubber_1" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_little_rubber_1"/>
+              </body>
+              <body name="little_2" pos="0.0071189 0.031334 0.011">
+                <inertial pos="-9.65935e-05 0.0131706 0.0051009" quat="0.588186 0.39234 -0.588326 0.392401" mass="0.00735976" diaginertia="5.20978e-07 5.11222e-07 1.16669e-07"/>
+                <joint name="little_2_joint" pos="0 0 0" axis="0 0 -1" range="-0.15 1.59562" actuatorfrcrange="-10 10" armature="0.0001"/>
+                <geom name="little_2" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_little_2"/>
+                <body name="little_rubber_2" pos="0.0060598 0.012028 -0.00510001" quat="0.707103 0.00244081 0.707103 -0.00243821">
+                  <inertial pos="1.62426e-07 0.0112749 -0.00012889" quat="0.439458 0.553964 -0.553964 0.439458" mass="0.000944695" diaginertia="7.58727e-08 7.27275e-08 1.66886e-08"/>
+                  <geom name="little_rubber_2" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_little_rubber_2"/>
+                  <body name="little_pad" pos="0 0.0158107 0.00622451" quat="0.993145 0.116892 0 0">
+                    <inertial pos="1.18945e-08 -0.000945394 -0.000793542" quat="-0.0361911 0.70618 -0.0361911 0.70618" mass="4.11774e-05" diaginertia="8.74591e-11 5.7314e-11 3.93906e-11"/>
+                    <geom name="little_pad" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_little_pad"/>
+                  </body>
+                  <body name="little_tip" pos="0 0.0235281 0.00364793" quat="0.585683 -0.396202 -0.397346 -0.584907">
+                    <inertial pos="-0.000679511 -6.02487e-09 -0.000989969" quat="0.427853 0.427853 -0.562976 0.562976" mass="5.12499e-05" diaginertia="1.02329e-10 7.64206e-11 4.68633e-11"/>
+                    <geom name="little_tip" type="mesh" contype="2" rgba="0.12 0.12 0.12 1" mesh="right_little_tip"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="palm" pos="-0.0127027 0.0690814 0.0114914" quat="0.707107 0 -0.707107 0">
+              <inertial pos="-0.00487476 -0.00792591 0.000407287" quat="-0.184542 0.669008 0.30221 0.653485" mass="0.0103873" diaginertia="9.11226e-06 6.47791e-06 2.77335e-06"/>
+              <geom name="palm" type="mesh" contype="2" rgba="0.92 0.92 0.92 1" mesh="right_palm"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <contact>
+    <pair geom1="thumb_2" geom2="index_1"/>
+    <pair geom1="thumb_2" geom2="index_rubber_1"/>
+    <pair geom1="thumb_2" geom2="index_2"/>
+    <pair geom1="thumb_2" geom2="index_rubber_2"/>
+    <pair geom1="thumb_2" geom2="index_pad"/>
+    <pair geom1="thumb_2" geom2="index_tip"/>
+    <pair geom1="thumb_2" geom2="middle_1"/>
+    <pair geom1="thumb_2" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_2" geom2="middle_2"/>
+    <pair geom1="thumb_2" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_2" geom2="middle_pad"/>
+    <pair geom1="thumb_2" geom2="middle_tip"/>
+    <pair geom1="thumb_rubber_1" geom2="index_1"/>
+    <pair geom1="thumb_rubber_1" geom2="index_rubber_1"/>
+    <pair geom1="thumb_rubber_1" geom2="index_2"/>
+    <pair geom1="thumb_rubber_1" geom2="index_rubber_2"/>
+    <pair geom1="thumb_rubber_1" geom2="index_pad"/>
+    <pair geom1="thumb_rubber_1" geom2="index_tip"/>
+    <pair geom1="thumb_rubber_1" geom2="middle_1"/>
+    <pair geom1="thumb_rubber_1" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_rubber_1" geom2="middle_2"/>
+    <pair geom1="thumb_rubber_1" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_rubber_1" geom2="middle_pad"/>
+    <pair geom1="thumb_rubber_1" geom2="middle_tip"/>
+    <pair geom1="thumb_3" geom2="index_1"/>
+    <pair geom1="thumb_3" geom2="index_rubber_1"/>
+    <pair geom1="thumb_3" geom2="index_2"/>
+    <pair geom1="thumb_3" geom2="index_rubber_2"/>
+    <pair geom1="thumb_3" geom2="index_pad"/>
+    <pair geom1="thumb_3" geom2="index_tip"/>
+    <pair geom1="thumb_3" geom2="middle_1"/>
+    <pair geom1="thumb_3" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_3" geom2="middle_2"/>
+    <pair geom1="thumb_3" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_3" geom2="middle_pad"/>
+    <pair geom1="thumb_3" geom2="middle_tip"/>
+    <pair geom1="thumb_rubber_2" geom2="index_1"/>
+    <pair geom1="thumb_rubber_2" geom2="index_rubber_1"/>
+    <pair geom1="thumb_rubber_2" geom2="index_2"/>
+    <pair geom1="thumb_rubber_2" geom2="index_rubber_2"/>
+    <pair geom1="thumb_rubber_2" geom2="index_pad"/>
+    <pair geom1="thumb_rubber_2" geom2="index_tip"/>
+    <pair geom1="thumb_rubber_2" geom2="middle_1"/>
+    <pair geom1="thumb_rubber_2" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_rubber_2" geom2="middle_2"/>
+    <pair geom1="thumb_rubber_2" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_rubber_2" geom2="middle_pad"/>
+    <pair geom1="thumb_rubber_2" geom2="middle_tip"/>
+    <pair geom1="thumb_4" geom2="index_1"/>
+    <pair geom1="thumb_4" geom2="index_rubber_1"/>
+    <pair geom1="thumb_4" geom2="index_2"/>
+    <pair geom1="thumb_4" geom2="index_rubber_2"/>
+    <pair geom1="thumb_4" geom2="index_pad"/>
+    <pair geom1="thumb_4" geom2="index_tip"/>
+    <pair geom1="thumb_4" geom2="middle_1"/>
+    <pair geom1="thumb_4" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_4" geom2="middle_2"/>
+    <pair geom1="thumb_4" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_4" geom2="middle_pad"/>
+    <pair geom1="thumb_4" geom2="middle_tip"/>
+    <pair geom1="thumb_rubber_3" geom2="index_1"/>
+    <pair geom1="thumb_rubber_3" geom2="index_rubber_1"/>
+    <pair geom1="thumb_rubber_3" geom2="index_2"/>
+    <pair geom1="thumb_rubber_3" geom2="index_rubber_2"/>
+    <pair geom1="thumb_rubber_3" geom2="index_pad"/>
+    <pair geom1="thumb_rubber_3" geom2="index_tip"/>
+    <pair geom1="thumb_rubber_3" geom2="middle_1"/>
+    <pair geom1="thumb_rubber_3" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_rubber_3" geom2="middle_2"/>
+    <pair geom1="thumb_rubber_3" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_rubber_3" geom2="middle_pad"/>
+    <pair geom1="thumb_rubber_3" geom2="middle_tip"/>
+    <pair geom1="thumb_pad" geom2="index_1"/>
+    <pair geom1="thumb_pad" geom2="index_rubber_1"/>
+    <pair geom1="thumb_pad" geom2="index_2"/>
+    <pair geom1="thumb_pad" geom2="index_rubber_2"/>
+    <pair geom1="thumb_pad" geom2="index_pad"/>
+    <pair geom1="thumb_pad" geom2="index_tip"/>
+    <pair geom1="thumb_pad" geom2="middle_1"/>
+    <pair geom1="thumb_pad" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_pad" geom2="middle_2"/>
+    <pair geom1="thumb_pad" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_pad" geom2="middle_pad"/>
+    <pair geom1="thumb_pad" geom2="middle_tip"/>
+    <pair geom1="thumb_tip" geom2="index_1"/>
+    <pair geom1="thumb_tip" geom2="index_rubber_1"/>
+    <pair geom1="thumb_tip" geom2="index_2"/>
+    <pair geom1="thumb_tip" geom2="index_rubber_2"/>
+    <pair geom1="thumb_tip" geom2="index_pad"/>
+    <pair geom1="thumb_tip" geom2="index_tip"/>
+    <pair geom1="thumb_tip" geom2="middle_1"/>
+    <pair geom1="thumb_tip" geom2="middle_rubber_1"/>
+    <pair geom1="thumb_tip" geom2="middle_2"/>
+    <pair geom1="thumb_tip" geom2="middle_rubber_2"/>
+    <pair geom1="thumb_tip" geom2="middle_pad"/>
+    <pair geom1="thumb_tip" geom2="middle_tip"/>
+  </contact>
+
+  <equality>
+    <joint joint1="thumb_3_joint" joint2="thumb_2_joint" polycoef="0 1.1425 0 0 0"/>
+    <joint joint1="thumb_4_joint" joint2="thumb_3_joint" polycoef="0 0.7508 0 0 0"/>
+    <joint joint1="index_2_joint" joint2="index_1_joint" polycoef="-0.15 1.1169 0 0 0"/>
+    <joint joint1="middle_2_joint" joint2="middle_1_joint" polycoef="-0.15 1.1169 0 0 0"/>
+    <joint joint1="ring_2_joint" joint2="ring_1_joint" polycoef="-0.15 1.1169 0 0 0"/>
+    <joint joint1="little_2_joint" joint2="little_1_joint" polycoef="-0.15 1.1169 0 0 0"/>
+  </equality>
+
+  <actuator>
+    <general name="little" joint="little_1_joint" ctrlrange="0 1.34428" biastype="affine" gainprm="20" biasprm="0 -20 1"/>
+    <general name="ring" joint="ring_1_joint" ctrlrange="0 1.34428" biastype="affine" gainprm="20" biasprm="0 -20 1"/>
+    <general name="middle" joint="middle_1_joint" ctrlrange="0 1.34428" biastype="affine" gainprm="20" biasprm="0 -20 1"/>
+    <general name="index" joint="index_1_joint" ctrlrange="0 1.34428" biastype="affine" gainprm="20" biasprm="0 -20 1"/>
+    <general name="thumb_bend" joint="thumb_2_joint" ctrlrange="0 0.523477" biastype="affine" gainprm="20" biasprm="0 -20 1"/>
+    <general name="thumb_rotate" joint="thumb_1_joint" ctrlrange="0 1.31038" biastype="affine" gainprm="20" biasprm="0 -20 1"/>
+  </actuator>
+</mujoco>

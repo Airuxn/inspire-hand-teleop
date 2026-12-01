@@ -5,15 +5,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+### Added
+
+- MuJoCo digital twin of the right RH56 (`inspire_teleop.twin`, optional extra `sim`). The
+  model is converted from the MIT-licensed RH56DFX URDF description: collision meshes, wrist
+  fixed, coupled finger joints as equality constraints, thumb–finger contact. Each actuator
+  has a fitted model (dead time, acceleration lag, `min(gain · speed, v_max)` per direction,
+  braking, end offset), fitted to the step responses of 2026-11-30: RMSE 9–15 units, 30 for
+  thumb_bend. On the teleoperation recordings, which the fit did not use, the twin follows
+  the hand with a mean RMSE of 38.6 / 40.4 units, against 89.7 / 106.2 for the constant-rate
+  simulator. Details in `docs/twin.md`.
+- Scripts: `build_twin_model.py` (URDF to MJCF), `fit_twin.py` (system identification),
+  `twin_vs_real.py` (sim-vs-real plots and RMSE) and `view_twin.py` (viewer replay, renders).
+
+### Changed
+
+- CI installs the `sim` extra, so the twin is tested on Python 3.10, 3.12 and 3.13.
+- README: new app screenshot, current status and measurements, grasp detection and gentle
+  grip under *How it works*, updated test overview, digital twin.
+
 ### Fixed
 
 - The legend above the actuator bars was cut off at the default window size; it is shorter
   now, and the bars have a tooltip that explains the colours.
-
-### Changed
-
-- README: new app screenshot, current status and measurements, grasp detection and gentle
-  grip under *How it works*, updated test overview.
 
 ## [0.7.0] - 2026-12-01
 
@@ -186,7 +202,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.5.0...v0.6.0

@@ -1,6 +1,6 @@
 [project]
 name = "inspire-hand-teleop"
-version = "0.7.0"
+version = "0.8.0"
 description = "Real-time webcam teleoperation of the Inspire RH56 dexterous hand."
 readme = "README.md"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
@@ -35,6 +35,10 @@ dependencies = [
     "pyqtgraph>=0.13",
     "pyside6-essentials>=6.7",
 ]
+
+[project.optional-dependencies]
+# MuJoCo digital twin (inspire_teleop.twin.mujoco_twin)
+sim = ["mujoco>=3.3"]
 
 [project.urls]
 Repository = "https://github.com/Airuxn/inspire-hand-teleop"
