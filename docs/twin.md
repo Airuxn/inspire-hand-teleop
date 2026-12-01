@@ -16,10 +16,10 @@ uv run --extra sim python scripts/view_twin.py        # replay a teleop recordin
 ```python
 from inspire_teleop.twin.mujoco_twin import DigitalTwin
 
-twin = DigitalTwin()                       # starts open, angles in hand units (0..1000)
+twin = DigitalTwin()  # starts open, angles in hand units (0..1000)
 twin.command([200, 200, 200, 200, 1000, 1000], speeds=1000)
-twin.step(0.5)                             # seconds
-twin.angles                                # little, ring, middle, index, thumb_bend, thumb_rotate
+twin.step(0.5)  # seconds
+twin.angles  # little, ring, middle, index, thumb_bend, thumb_rotate
 ```
 
 The model file `inspire_teleop/twin/model/rh56_right.xml` also opens in MuJoCo's standalone
