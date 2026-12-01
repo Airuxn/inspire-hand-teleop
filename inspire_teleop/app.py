@@ -102,6 +102,10 @@ class FingerBars(QWidget):
         self.forces = np.full(NUM_DOF, np.nan)
         self.contact = np.zeros(NUM_DOF, dtype=bool)
         self.setMinimumSize(360, 220)
+        self.setToolTip(
+            "Orange bar: closure the webcam asks for. Green line: closure measured on the hand. "
+            "F: fingertip force in grams, green when the finger touches something."
+        )
 
     def update_values(self, snap: Snapshot) -> None:
         self.target, self.actual, self.forces = snap.target, snap.actual, snap.forces
@@ -120,8 +124,7 @@ class FingerBars(QWidget):
         p.drawText(
             QRectF(0, 0, w, 18),
             Qt.AlignmentFlag.AlignLeft,
-            "Closure per actuator   (orange = webcam target, green = measured, "
-            "F = force in g, green F = contact)",
+            "Closure per actuator   (orange = target, green = measured, F = force in g)",
         )
         for i in range(NUM_DOF):
             x = slot * i + (slot - bar_w) / 2

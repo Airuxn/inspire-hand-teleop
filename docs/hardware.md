@@ -5,7 +5,7 @@
 | Part | Used here |
 |---|---|
 | Hand | Inspire RH56, 6 actuators (little, ring, middle, index, thumb bend, thumb rotate) |
-| Interface | RS485 to USB adapter with a CH340 chip (`1a86:7523`), appears as `/dev/ttyUSB0` |
+| Interface | RS485 to USB adapter with a CH340 chip (`1a86:7523`), appears as `/dev/ttyUSB0` or another `/dev/ttyUSB*` |
 | Protocol | Modbus RTU, 115200 baud, 8N1, slave id 1 (factory defaults) |
 | Host | Ubuntu, Python 3.13 |
 
@@ -172,7 +172,7 @@ Raw data in [`data/`](data/): `force_zero_2026-12-01.csv`, `force_close_free_202
 the thumb rotates to about 590, the four fingers close to about 30 and reopen, the thumb bends
 to about 100, then everything returns open. About 13.6 s in, the hand does not answer for
 about 0.5 s (four timeouts and one frame with a bad CRC). The palm must be open with nothing
-in it. `force_calibration()` in `routines.py` (app: *Zero force sensors*, CLI:
+in it. `force_calibration()` in `routines.py` (app: part of *Test the hand*, CLI:
 `inspire-teleop force-zero`) waits until the hand is back open for 1 s and skips the silent
 period; on the hand it finished in 14.1 s.
 

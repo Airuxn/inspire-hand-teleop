@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The legend above the actuator bars was cut off at the default window size; it is shorter
+  now, and the bars have a tooltip that explains the colours.
+
+### Changed
+
+- README: new app screenshot, current status and measurements, grasp detection and gentle
+  grip under *How it works*, updated test overview.
+
 ## [0.7.0] - 2026-12-01
 
 ### Added

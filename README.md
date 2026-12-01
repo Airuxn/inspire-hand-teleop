@@ -21,13 +21,16 @@ connecting, testing, calibrating and teleoperating the hand.
 
 ![The app with a simulated hand](docs/images/app.png)
 <sub>The app in simulated-hand mode, fed with a MediaPipe sample image. Orange bars: target
-from the webcam. Green lines: angle measured on the hand.</sub>
+from the webcam. Green lines: angle measured on the hand. Ring and thumb bend rest against a
+simulated object, so their force (F, in grams) turns green.</sub>
 
 ## Status
 
-Tested on a physical Inspire RH56 over a CH340 RS485 adapter: communication, finger tests and
-webcam teleoperation work. Modbus latency is measured (below); actuator dynamics and
-end-to-end latency are next. See the [changelog](CHANGELOG.md).
+Tested on a physical Inspire RH56 over a CH340 RS485 adapter: communication, finger tests,
+webcam teleoperation, pinch assist, force sensor zeroing, grasp detection and gentle grip
+work. Modbus latency, actuator step response, camera-to-motion latency and the force sensors
+are measured ([hardware notes](docs/hardware.md#measurements)). See the
+[changelog](CHANGELOG.md).
 
 ## Why
 
@@ -47,7 +50,8 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 - **Hardware tests**: per-finger motion test, step-response measurement, error and
   temperature readout.
 - **Grasp detection** from the fingertip force sensors, after zeroing them with the hand's
-  own calibration routine.
+  own calibration routine, and an optional **gentle grip** that stops each finger at a force
+  limit so soft objects are not crushed.
 - **Simulated hand** that runs the real driver over an emulated serial port, so everything
   works without hardware and is covered by tests.
 - **CSV logging** of targets, measured angles and forces for analysis and system
@@ -164,6 +168,14 @@ depending on how the hand was turned. On a labelled 40 s recording (20 s pinchin
 the hand, 20 s other hand shapes) the image measure holds the pinch 97% of the time with 0.3%
 false pinches; the 3D one recognised 4%. Record your own with `scripts/pinch_probe.py`.
 
+**Grasp detection and gentle grip.** The fingertip force sensors are read with the angles.
+After zeroing (the hand's own routine, part of *Test the hand*), a finger counts as touching
+from 150 g and lets go below 100 g; the hand holds an object when thumb bend and at least one
+finger touch. Closing on nothing read at most 76 g, holding a deodorant bottle 296 g or more.
+With *Gentle grip* on, a finger whose force reaches the limit you set stops closing until
+your hand opens past that point. The sensors cannot tell light from heavy objects, so the
+limit is yours to choose.
+
 **Driver.** Each response is read by its exact expected length and its CRC is verified, so a
 request takes as long as the serial transfer and the hand's reply, not a fixed delay. The
 hand link runs on its own thread at a fixed rate: vision never blocks on serial I/O, and the
@@ -181,8 +193,11 @@ Inspire RH56 over a CH340 RS485 adapter at 115200 baud, 200 requests each:
 | Read 6 measured angles | 4.55 ms | 4.65 ms |
 | Write 6 target angles | 4.92 ms | 4.99 ms |
 
-Next: actuator dead time and rise time (`inspire-teleop step`) and camera-to-motion latency.
-Details and method in [docs/hardware.md](docs/hardware.md#measurements).
+Also measured on the hand: actuator dead time and rise time
+([step response](docs/hardware.md#step-response)), camera-to-motion latency
+([215 ms median at 30 fps](docs/hardware.md#camera-to-motion-latency)) and the force sensors
+([force sensors](docs/hardware.md#force-sensors)). Details and method in
+[docs/hardware.md](docs/hardware.md#measurements).
 
 ## Project layout
 
@@ -223,8 +238,13 @@ The tests need no hand and no webcam:
 - **Pipeline**: a still image stands in for the webcam and drives the emulated hand through
   the full session, including the `run` and `calibrate` windows and video recording.
 - **App**: the Qt window runs headless (`QT_QPA_PLATFORM=offscreen`) and the test clicks
-  through connect, finger test, step response, calibration, logging and teleoperation.
-- **CLI and routines**: `check`, `wiggle`, `step`, `run`, error messages and exit codes.
+  through connect, hand test, step response, calibration, gentle grip, logging and
+  teleoperation.
+- **Force and grasp**: the recorded free-closing and bottle-grasp data are replayed through
+  the grasp detector; the emulated hand runs the force zeroing routine and simulates objects
+  that stop a finger, for gentle grip.
+- **CLI and routines**: `check`, `wiggle`, `step`, `force-zero`, `run`, error messages and
+  exit codes.
 
 CI runs lint and type checks, then the tests with coverage on Python 3.10, 3.12 and 3.13;
 the coverage table is shown in each run's summary and uploaded to
