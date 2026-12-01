@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError
-from .grasp import GraspDetector
+from .grasp import GraspDetector, GripLimiter
 from .latency import LatencyRecorder
 
 LOG_HEADER = (
@@ -30,6 +30,7 @@ class HandLink(threading.Thread):
         rate_hz: float = 60.0,
         deadband: int = 4,
         read_every: int = 3,
+        grip: GripLimiter | None = None,
     ):
         super().__init__(daemon=True)
         self.hand = hand
@@ -42,6 +43,7 @@ class HandLink(threading.Thread):
         self.actual = np.full(NUM_DOF, np.nan)
         self.forces = np.full(NUM_DOF, np.nan)
         self.grasp = GraspDetector()
+        self.grip = grip or GripLimiter()
         self.write_ms = float("nan")
         self.pipeline_ms = float("nan")
         self.errors = 0
@@ -85,6 +87,8 @@ class HandLink(threading.Thread):
             try:
                 sent_now = False
                 recorder = self.recorder
+                if target is not None:
+                    target = self.grip.apply(target, self.actual, self.forces)
                 if self.enabled and target is not None and self._should_send(target):
                     t0 = time.monotonic()
                     self.hand.set_angles(target)
@@ -95,7 +99,8 @@ class HandLink(threading.Thread):
                     sent_now = True
                     if recorder is not None:
                         recorder.add("command", t1, target)
-                slow_cycle = cycle % self.read_every == 0
+                # Gentle grip reacts to force, so it reads every cycle (write + 2 reads ~14 ms).
+                slow_cycle = cycle % self.read_every == 0 or self.grip.enabled
                 if slow_cycle or recorder is not None:
                     t0 = time.monotonic()
                     self.actual = np.array(self.hand.get_angles(), dtype=float)

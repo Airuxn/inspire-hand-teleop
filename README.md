@@ -100,7 +100,9 @@ The sidebar walks through five steps:
    ![Calibration step 2 of 5: instructions above the camera view](docs/images/calibration.png)
 5. **Teleoperate.** Start/pause, open the hand, adjust speed, grip force and smoothing, and
    optionally log to CSV. Below the pinch status the app shows which fingers touch something
-   and whether the hand holds an object; contact forces turn green in the bars.
+   and whether the hand holds an object; contact forces turn green in the bars. *Gentle grip*
+   stops each finger once its force reaches the limit you set (low for a plastic cup, high
+   for heavy objects), even when you make a full fist.
 
 ### Command line
 

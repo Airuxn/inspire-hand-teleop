@@ -841,7 +841,7 @@ wheels = [
 
 [[package]]
 name = "inspire-hand-teleop"
-version = "0.6.1"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "mediapipe" },

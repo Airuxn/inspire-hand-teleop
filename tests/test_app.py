@@ -119,6 +119,12 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     assert {"raw", "smoothed", "actual"} <= kinds
     assert win.session.link is not None and win.session.link.recorder is None
 
+    win.gentle_slider.setValue(250)
+    win.gentle_check.setChecked(True)
+    assert win.session.grip.enabled and win.session.grip.grams == 250
+    assert "Gentle grip on: fingers stop closing at 250 g." in log_text(win)
+    win.gentle_check.setChecked(False)
+
     win.smooth_slider.setValue(100)
     assert win.session.filter.min_cutoff == pytest.approx(0.3)
     win.speed_slider.setValue(500)

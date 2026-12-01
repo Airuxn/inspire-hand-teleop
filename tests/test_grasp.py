@@ -9,7 +9,7 @@ from conftest import wait_until
 
 from inspire_teleop import cli
 from inspire_teleop.driver import FINGERS, NUM_DOF, InspireHand
-from inspire_teleop.grasp import GraspConfig, GraspDetector
+from inspire_teleop.grasp import GraspConfig, GraspDetector, GripLimiter
 from inspire_teleop.routines import force_calibration, hand_check, wait_settled
 from inspire_teleop.session import TeleopSession
 from inspire_teleop.sim_serial import FakeInspireSerial
@@ -77,6 +77,29 @@ def test_grasp_needs_thumb_and_a_finger():
     assert not det.contact.any(), "thumb rotation never counts as contact"
 
 
+def test_grip_limiter_holds_at_the_limit_until_the_webcam_opens():
+    grip = GripLimiter(grams=300)
+    target, actual, forces = np.zeros(NUM_DOF), np.full(NUM_DOF, 450.0), np.zeros(NUM_DOF)
+    forces[INDEX] = 320
+    assert np.array_equal(grip.apply(target, actual, forces), target), "off by default"
+    grip.enabled = True
+    out = grip.apply(target, actual, forces)
+    assert out[INDEX] == 450 and out[FINGERS.index("ring")] == 0
+    forces[INDEX], actual[INDEX] = 0, 430
+    assert grip.apply(target, actual, forces)[INDEX] == 450, "stays held when the force drops"
+    target[INDEX] = 600
+    assert grip.apply(target, actual, forces)[INDEX] == 600, "opening past the hold releases"
+    target[INDEX] = 0
+    assert grip.apply(target, actual, forces)[INDEX] == 0
+    rotate = np.zeros(NUM_DOF)
+    rotate[FINGERS.index("thumb_rotate")] = 900
+    assert grip.apply(target, actual, rotate)[FINGERS.index("thumb_rotate")] == 0
+    grip.apply(target, actual, np.full(NUM_DOF, np.nan))
+    grip.enabled = False
+    grip.apply(target, actual, forces)
+    assert np.isnan(grip.hold).all(), "switching off releases every finger"
+
+
 def test_simulated_object_stops_the_finger_and_reports_force(hand):
     hand.bus.ser.objects[INDEX] = 300
     hand.set_angles([0] * NUM_DOF)
@@ -135,5 +158,24 @@ def test_session_reports_grasp_and_logs_contact(tmp_path):
         rows = list(csv.DictReader(log.open()))
         assert rows[-1]["grasping"] == "1" and rows[-1]["contact_index"] == "1"
         assert rows[-1]["contact_ring"] == "0"
+    finally:
+        session.close()
+
+
+def test_gentle_grip_stops_squeezing_a_simulated_object(tmp_path):
+    session = TeleopSession(tmp_path / "calib.json")
+    try:
+        session.grip.enabled, session.grip.grams = True, 300
+        session.connect(None, mock=True)
+        hand, link = session.hand, session.link
+        assert hand is not None and link is not None
+        fake = cast(FakeInspireSerial, hand.bus.ser)
+        fake.objects[INDEX] = 400
+        session.set_teleop(True)
+        link.submit(np.zeros(NUM_DOF), time.monotonic())
+        assert wait_until(lambda: session.snapshot().held[INDEX])
+        assert wait_until(lambda: hand.get_target_angles()[INDEX] >= 400)
+        assert hand.get_forces()[INDEX] < 300
+        assert hand.get_target_angles()[FINGERS.index("ring")] == 0
     finally:
         session.close()

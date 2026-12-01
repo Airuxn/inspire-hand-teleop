@@ -26,6 +26,39 @@ class GraspConfig:
     contact_off: float = 100.0  # lower release threshold so a reading near 150 does not flicker
 
 
+class GripLimiter:
+    """Gentle grip: a finger stops closing once its force reaches `grams`.
+
+    The finger is held at the angle it had when the limit was reached, even if the webcam asks
+    it to close further, and follows the webcam again once the webcam target opens past that
+    angle. The force sensors cannot tell a light object from a heavy one, so the limit is set
+    by the user.
+    """
+
+    def __init__(self, grams: float = 300.0):
+        self.enabled = False
+        self.grams = grams
+        self.hold = np.full(NUM_DOF, np.nan)
+
+    def reset(self) -> None:
+        self.hold[:] = np.nan
+
+    def apply(self, target: np.ndarray, actual: np.ndarray, forces: np.ndarray) -> np.ndarray:
+        if not self.enabled:
+            self.reset()
+            return target
+        out = np.array(target, dtype=float)
+        for i in CONTACT_ACTUATORS:
+            if np.isnan(self.hold[i]):
+                if forces[i] >= self.grams and out[i] < actual[i]:
+                    self.hold[i] = actual[i]
+            elif out[i] >= self.hold[i]:
+                self.hold[i] = np.nan
+            if not np.isnan(self.hold[i]):
+                out[i] = max(out[i], self.hold[i])
+        return out
+
+
 class GraspDetector:
     """Per-actuator contact with hysteresis; a grasp is the thumb plus at least one finger."""
 

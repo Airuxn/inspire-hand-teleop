@@ -422,6 +422,21 @@ class MainWindow(QMainWindow):
         self.pinch_status = QLabel()
         self.pinch_status.setStyleSheet(f"color:{MUTED}")
         v.addWidget(self.pinch_status)
+        self.gentle_check = QCheckBox("Gentle grip: a finger stops closing at the limit")
+        self.gentle_check.setToolTip(
+            "The force sensors cannot tell a light object from a heavy one: use a low limit "
+            "for soft or fragile things like an empty can or a plastic cup, a high one for "
+            "heavy objects that would slip. Below about 80 g a finger can stop in mid-air: "
+            "closing without an object read up to 76 g. Open your hand to release."
+        )
+        self.gentle_check.toggled.connect(self._toggle_gentle_grip)
+        v.addWidget(self.gentle_check)
+        gentle_grid = QGridLayout()
+        self.gentle_slider = self._slider(
+            gentle_grid, 0, "Limit (g)", 50, 1000, int(self.session.grip.grams)
+        )
+        self.gentle_slider.valueChanged.connect(self._set_grip_limit)
+        v.addLayout(gentle_grid)
         self.grasp_status = QLabel()
         v.addWidget(self.grasp_status)
         self.log_check = QCheckBox("Log targets and measurements to CSV")
@@ -643,6 +658,17 @@ class MainWindow(QMainWindow):
         self.session.pinch.enabled = on
         self.log("Pinch assist on." if on else "Pinch assist off: thumb follows the webcam.")
 
+    def _toggle_gentle_grip(self, on: bool) -> None:
+        self.session.grip.enabled = on
+        self.log(
+            f"Gentle grip on: fingers stop closing at {self.session.grip.grams:.0f} g."
+            if on
+            else "Gentle grip off: fingers close as far as the webcam asks."
+        )
+
+    def _set_grip_limit(self, grams: int) -> None:
+        self.session.grip.grams = float(grams)
+
     def _toggle_teleop(self) -> None:
         self.session.set_teleop(not self.session.teleop_on)
         self.log("Teleoperation started." if self.session.teleop_on else "Teleoperation paused.")
@@ -756,13 +782,19 @@ class MainWindow(QMainWindow):
         gap = "–" if np.isnan(snap.pinch_gap) else f"{snap.pinch_gap:.2f}"
         enter = self.session.pinch.config.enter_gap
         self.pinch_status.setText(f"Pinch: {phase_text} · tip gap {gap} (pinch below {enter:.2f})")
-        touching = [FINGER_LABELS[i].replace("\n", " ") for i in np.flatnonzero(snap.contact)]
+
+        def names(mask: np.ndarray) -> str:
+            return ", ".join(FINGER_LABELS[i].replace("\n", " ") for i in np.flatnonzero(mask))
+
         if snap.grasping:
-            self.grasp_status.setText(f"{_dot('#50dc64')} Holding an object")
-        elif touching:
-            self.grasp_status.setText(f"{_dot('#ffaa00')} Contact: {', '.join(touching)}")
+            text = f"{_dot('#50dc64')} Holding an object"
+        elif snap.contact.any():
+            text = f"{_dot('#ffaa00')} Contact: {names(snap.contact)}"
         else:
-            self.grasp_status.setText(f"{_dot(MUTED)} No contact")
+            text = f"{_dot(MUTED)} No contact"
+        if snap.held.any():
+            text += f"<br>Gentle grip stopped: {names(snap.held)}"
+        self.grasp_status.setText(text)
 
         for btn in (self.test_btn, self.step_btn, self.open_btn):
             btn.setEnabled(connected and not busy)

@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
+### Added
+
+- *Gentle grip* option under *Teleoperate*, with a limit in grams (50–1000, default 300): a
+  finger stops closing once its force sensor reaches the limit and is held there, even if the
+  webcam asks it to close further; it follows the webcam again once your hand opens past that
+  point. The force sensors cannot tell a light object from a heavy one, so the limit is chosen
+  by the user (low for a plastic cup, high for heavy objects). While it is on, the hand link
+  reads angles and forces every cycle instead of every third, so a finger stops sooner.
+
 ## [0.6.1] - 2026-12-01
 
 ### Changed
@@ -165,7 +176,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.4.0...v0.5.0

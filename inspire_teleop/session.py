@@ -17,6 +17,7 @@ import numpy as np
 
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError, ModbusRTU
 from .filters import OneEuroFilter
+from .grasp import GripLimiter
 from .latency import LatencyRecorder
 from .link import HandLink
 from .pinch import PinchAssist, is_pinch, measure
@@ -83,6 +84,7 @@ class Snapshot:
     forces: np.ndarray = field(default_factory=lambda: np.full(NUM_DOF, np.nan))
     contact: np.ndarray = field(default_factory=lambda: np.zeros(NUM_DOF, dtype=bool))
     grasping: bool = False
+    held: np.ndarray = field(default_factory=lambda: np.zeros(NUM_DOF, dtype=bool))  # gentle grip
     fps: float = 0.0
     write_ms: float = float("nan")
     pipeline_ms: float = float("nan")
@@ -103,6 +105,7 @@ class TeleopSession:
         self.calibration, self.calibrated = Calibration.load_or_default(calibration_path)
         self.filter = OneEuroFilter()
         self.pinch = PinchAssist()
+        self.grip = GripLimiter()
         self.recorder: LatencyRecorder | None = None
         self.speed, self.force = 1000, 500
 
@@ -169,7 +172,8 @@ class TeleopSession:
             hand.close()
             raise
         self.hand, self.mock = hand, mock
-        self.link = HandLink(hand, rate_hz=rate_hz)
+        self.grip.reset()
+        self.link = HandLink(hand, rate_hz=rate_hz, grip=self.grip)
         self.link.enabled = False
         self.link.log_to(self.log_path)
         self.link.start()
@@ -400,6 +404,7 @@ class TeleopSession:
         if link is not None:
             snap.actual, snap.forces = link.actual.copy(), link.forces.copy()
             snap.contact, snap.grasping = link.grasp.contact.copy(), link.grasp.grasping
+            snap.held = ~np.isnan(self.grip.hold)
             snap.write_ms, snap.pipeline_ms = link.write_ms, link.pipeline_ms
             snap.bus_errors, snap.last_error = link.errors, link.last_error
         with self._lock:
