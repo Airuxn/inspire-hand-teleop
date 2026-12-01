@@ -63,6 +63,21 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["inspire_teleop"]
 
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "inspire_teleop",
+    "tests",
+    "scripts",
+    "docs/hardware.md",
+    "docs/twin.md",
+    "docs/data",
+    "docs/images",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "uv.lock",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
