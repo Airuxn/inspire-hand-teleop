@@ -257,6 +257,8 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.timer.start(33)
         self.log("Welcome. Follow steps 1-5 on the right, top to bottom.")
+        if self.session.calibration_warning:
+            self.log(self.session.calibration_warning)
         self._toggle_camera()
 
     # layout ---------------------------------------------------------------
@@ -807,6 +809,11 @@ class MainWindow(QMainWindow):
         snap = self.session.snapshot()
         if snap.frame is not self._last_snapshot.frame or not snap.camera_on:
             self.video.show_frame(snap.frame if snap.camera_on else None)
+        if snap.connection_lost and not self._last_snapshot.connection_lost:
+            self.log(
+                f"Lost the connection to the hand ({snap.connection_lost}). It holds its last "
+                "pose. Check the USB cable and the power supply, then connect again."
+            )
         self._last_snapshot = snap
         self.bars.update_values(snap)
         if self.twin_view is not None:
@@ -833,6 +840,8 @@ class MainWindow(QMainWindow):
             if snap.mock:
                 source = "simulated hand (MuJoCo twin)" if snap.twin else "simulated hand"
             self.hand_status.setText(f"{_dot('#50dc64')} Connected to {source}")
+        elif snap.connection_lost:
+            self.hand_status.setText(f"{_dot('#e65046')} Connection lost: connect again")
         else:
             self.hand_status.setText(f"{_dot(MUTED)} Not connected")
         self.connect_btn.setText("Disconnect" if connected else "Connect")

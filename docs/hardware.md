@@ -7,7 +7,7 @@
 | Hand | Inspire RH56, 6 actuators (little, ring, middle, index, thumb bend, thumb rotate) |
 | Interface | RS485 to USB adapter with a CH340 chip (`1a86:7523`), appears as `/dev/ttyUSB0` or another `/dev/ttyUSB*` |
 | Protocol | Modbus RTU, 115200 baud, 8N1, slave id 1 (factory defaults) |
-| Host | Ubuntu, Python 3.13 |
+| Host | Ubuntu, Python 3.14 |
 
 The hand needs its own power supply; the USB adapter only carries data. With the adapter
 plugged in but the hand unpowered, the port opens normally and every request times out.

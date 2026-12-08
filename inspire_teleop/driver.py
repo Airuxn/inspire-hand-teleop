@@ -7,6 +7,7 @@ interval, so a full write/read round trip takes a few milliseconds at 115200 bau
 from __future__ import annotations
 
 import struct
+import termios
 import threading
 from collections.abc import Collection, Sequence
 from typing import Protocol
@@ -65,6 +66,19 @@ class ModbusError(RuntimeError):
     pass
 
 
+class PortLost(OSError):
+    """The serial adapter stopped working (cable pulled, adapter without power)."""
+
+
+# pyserial raises SerialException (an OSError) on failed reads and writes, but lets
+# termios.error, which is not an OSError, through from reset_input_buffer and close.
+_PORT_ERRORS = (OSError, termios.error)
+
+
+def _port_lost(exc: BaseException) -> PortLost:
+    return PortLost(*exc.args) if len(exc.args) == 2 else PortLost(str(exc) or repr(exc))
+
+
 class SerialLike(Protocol):
     def write(self, data: bytes, /) -> int | None: ...
     def read(self, size: int, /) -> bytes: ...
@@ -95,16 +109,19 @@ class ModbusRTU:
 
     def _transact(self, request: bytes, response_len: int) -> bytes:
         with self._lock:
-            self.ser.reset_input_buffer()
-            self.ser.write(request + crc16(request))
-            head = self._read_exact(2)
-            if head[1] & 0x80:
-                response = head + self._read_exact(3)
-                _check_crc(response)
-                raise ModbusError(
-                    f"device exception code {response[2]} for function 0x{request[1]:02X}"
-                )
-            response = head + self._read_exact(response_len - 2)
+            try:
+                self.ser.reset_input_buffer()
+                self.ser.write(request + crc16(request))
+                head = self._read_exact(2)
+                if head[1] & 0x80:
+                    response = head + self._read_exact(3)
+                    _check_crc(response)
+                    raise ModbusError(
+                        f"device exception code {response[2]} for function 0x{request[1]:02X}"
+                    )
+                response = head + self._read_exact(response_len - 2)
+            except _PORT_ERRORS as exc:
+                raise _port_lost(exc) from exc
         _check_crc(response)
         if response[0] != self.slave_id or response[1] != request[1]:
             raise ModbusError(f"unexpected response header {response[:2].hex(' ')}")
@@ -157,7 +174,10 @@ class InspireHand:
         return cls(ModbusRTU(ser, slave_id))
 
     def close(self) -> None:
-        self.bus.ser.close()
+        try:
+            self.bus.ser.close()
+        except _PORT_ERRORS as exc:
+            raise _port_lost(exc) from exc
 
     def __enter__(self) -> InspireHand:
         return self

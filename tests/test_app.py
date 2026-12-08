@@ -1,6 +1,7 @@
 """Smoke test of the Qt app, headless: drives the window like a user would."""
 
 import os
+import termios
 import time
 
 import numpy as np
@@ -159,6 +160,35 @@ def test_grasp_status_line(qapp, window):
     win._update_controls(app_module.Snapshot(contact=held, grasping=True, held=held))
     text = win.grasp_status.text()
     assert "Holding an object" in text and "Gentle grip stopped: Index, Thumb bend" in text
+
+
+def test_unplugged_hand_is_shown_and_reconnects(qapp, window):
+    win = window
+    win.connect_btn.click()
+    assert pump(qapp, lambda: "Connected to simulated hand" in win.hand_status.text())
+
+    def unplugged() -> None:
+        raise termios.error(5, "Input/output error")
+
+    win.session.hand.bus.ser.reset_input_buffer = unplugged
+    assert pump(qapp, lambda: "Connection lost" in win.hand_status.text())
+    assert log_text(win).count("Lost the connection to the hand ([Errno 5] Input/output") == 1
+    assert win.connect_btn.text() == "Connect"
+    win.connect_btn.click()
+    assert pump(qapp, lambda: "Connected to simulated hand" in win.hand_status.text())
+
+
+def test_damaged_calibration_is_logged(qapp, still_camera, tmp_path, monkeypatch):
+    still_camera("victory")
+    monkeypatch.setattr(app_module, "list_serial_ports", lambda: [])
+    calib = tmp_path / "calib.json"
+    calib.write_text("{")
+    win = app_module.MainWindow(calib, camera_index=0)
+    try:
+        assert "Could not read the calibration" in log_text(win)
+        assert (tmp_path / "calib.json.broken").exists()
+    finally:
+        win.close()
 
 
 def test_no_twin_view_without_mujoco(window):

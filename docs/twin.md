@@ -87,7 +87,7 @@ Every opening step ends at the 1000 stop, so the opening end offset is limited t
 
 ## Sim vs real
 
-`scripts/twin_vs_real.py` replays both data sets through the MuJoCo twin (MuJoCo 4.0.1).
+`scripts/twin_vs_real.py` replays both data sets through the MuJoCo twin (MuJoCo 4.0.1 and 4.1.0 give the same numbers).
 
 **Step responses** (the fitted data; one actuator moves, the others stay open, as in the
 measurement): RMSE 15, 16, 16, 14, 30 and 11 units for little, ring, middle, index,
@@ -129,9 +129,9 @@ thumb_rotate 25 / 56.
   ([step response](hardware.md#step-response)); the twin reports a continuous angle.
 - **Forces** are not modelled yet: the real hand stops pushing at its force limit, the twin's
   servos do not.
-- **MuJoCo version.** Free motion is identical on MuJoCo 3.3.7, 3.17.0 and 4.0.1. The
+- **MuJoCo version.** Free motion is identical on MuJoCo 3.3.7, 3.17.0, 4.0.1 and 4.1.0. The
   thumb–finger contact differs: in the fist pose above, thumb_bend stops at 153 on 3.3.7 and
-  at 375–379 on 3.17.0 and 4.0.1; the teleop validation RMSE on 3.3.7 is 44.9 / 46.7.
+  at 375–379 on 3.17.0, 4.0.1 and 4.1.0; the teleop validation RMSE on 3.3.7 is 44.9 / 46.7.
 
 ## Reproducing
 

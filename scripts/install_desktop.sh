@@ -6,11 +6,13 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_ID="inspire-hand-teleop"
+# uv tool install picks its default Python, not the one requires-python asks for
+PYTHON="3.14"
 
 if [[ "${1:-}" == "--editable" ]]; then
-    uv tool install --force --editable "$REPO[sim]"
+    uv tool install --force --python "$PYTHON" --editable "$REPO[sim]"
 else
-    uv tool install --force "$REPO[sim]"
+    uv tool install --force --python "$PYTHON" "$REPO[sim]"
 fi
 
 BIN="$(uv tool dir --bin)/inspire-teleop"

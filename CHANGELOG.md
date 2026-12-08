@@ -5,14 +5,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-08
+
 ### Changed
 
 - README screenshots regenerated from the current app, with the 3D twin view; README lists
   the `latency` command, the optional thumb poses of `calibrate`, Python 3.14 and the full
   project layout.
+- Python 3.14 is required; 3.10 to 3.13 are no longer supported. uv downloads Python 3.14
+  if it is missing, so installing works the same. Python 3.10 reached end of life in
+  October 2026, and the newest NumPy and MuJoCo releases already dropped the older versions.
+  Everyone now gets the same dependency versions, and CI tests the one version users run.
+  `scripts/install_desktop.sh` asks uv for Python 3.14, because `uv tool install` otherwise
+  uses its default Python. A launcher installed before 0.9.2 on an older Python stops
+  starting after an update: run `scripts/install_desktop.sh` (with `--editable` if you used
+  it) again.
+- CI runs every Monday against the newest releases of all dependencies, so an upstream
+  release that breaks the project shows up without a push. Dependabot opens a weekly pull
+  request for new versions of the locked dependencies and the GitHub Actions.
+- MediaPipe 1.3.0 (was 1.2.3), MuJoCo 4.1.0 (was 4.0.1) and `actions/cache` v6 in CI. The
+  twin validation in `docs/twin.md` gives the same numbers on MuJoCo 4.1.0.
 
 ### Fixed
 
+- A pulled USB cable or a power loss during teleoperation is now noticed. The hand link used
+  to stop silently while the app kept showing *Connected* with frozen values, and
+  *Disconnect* then raised an error. Now the hand holds its pose, the app logs the cause and
+  shows *Connection lost*, and connecting again works. The `run` window shows *HAND
+  DISCONNECTED*.
+- A damaged `calibration.json` no longer stops the app from opening: it is moved to
+  `calibration.json.broken`, the default calibration is used and the log says so. The
+  calibration is written to a temporary file first and then swapped in, so a crash while
+  saving cannot damage it.
 - `inspire-teleop calibrate --help` names all optional poses (pinch, thumb in, thumb out).
 
 ## [0.9.1] - 2026-12-01
@@ -243,7 +267,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.7.0...v0.8.0
