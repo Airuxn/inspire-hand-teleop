@@ -78,8 +78,11 @@ def run_teleop(
     try:
         while True:
             snap, frame = _wait_frame(session, snap)
+            state = "RUNNING" if snap.teleop_on else "PAUSED (hand holds pose)"
+            if snap.connection_lost:
+                state = "HAND DISCONNECTED (check cable and power, restart)"
             lines = [
-                "RUNNING" if snap.teleop_on else "PAUSED (hand holds pose)",
+                state,
                 "tracking" if snap.hand_detected else "no hand (holding last pose)",
                 f"camera {snap.fps:4.1f} fps",
                 f"modbus write {snap.write_ms:5.1f} ms",
@@ -110,7 +113,9 @@ def run_teleop(
         if writer is not None:
             writer.release()
         cv2.destroyAllWindows()
-    if snap is not None and snap.last_error:
+    if snap is not None and snap.connection_lost:
+        print(f"Lost the connection to the hand: {snap.connection_lost}")
+    elif snap is not None and snap.last_error:
         print(f"{snap.bus_errors} bus errors, last: {snap.last_error}")
 
 
