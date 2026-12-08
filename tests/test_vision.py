@@ -1,5 +1,6 @@
 """End-to-end tests on real hand images: MediaPipe tracking -> retargeting -> actuator angles."""
 
+import termios
 from pathlib import Path
 
 import cv2
@@ -139,9 +140,32 @@ def test_cli_run_command_with_mock_hand(still_camera, headless_cv2, tmp_path, ca
     still_camera("victory")
     headless_cv2([-1] * 10)
     log = tmp_path / "run.csv"
+    (tmp_path / "c.json").write_text("{")
     main(["run", "--mock", "--calibration", str(tmp_path / "c.json"), "--log", str(log)])
-    assert "Connected to hand id 1 (simulated)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Connected to hand id 1 (simulated)" in out
+    assert "Could not read the calibration" in out
     assert log.read_text().startswith("t,")
+
+
+def test_cli_run_window_reports_an_unplugged_hand(still_camera, headless_cv2, tmp_path, capsys):
+    still_camera("victory")
+    headless_cv2([-1] * 30)
+    session = TeleopSession(tmp_path / "calib.json")
+    try:
+        session.connect(None, mock=True)
+        assert session.hand is not None
+
+        def unplugged() -> None:
+            raise termios.error(5, "Input/output error")
+
+        session.hand.bus.ser.reset_input_buffer = unplugged
+        teleop_module.run_teleop(session, 0)
+    finally:
+        session.close()
+    assert (
+        "Lost the connection to the hand: [Errno 5] Input/output error" in capsys.readouterr().out
+    )
 
 
 def test_cli_calibration_window_saves_both_poses(still_camera, headless_cv2, tmp_path):

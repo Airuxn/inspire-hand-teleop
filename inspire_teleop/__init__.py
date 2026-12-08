@@ -3,4 +3,4 @@
 from .driver import FINGERS, InspireHand, ModbusError
 
 __all__ = ["FINGERS", "InspireHand", "ModbusError"]
-__version__ = "0.9.1"
+__version__ = "0.9.2"

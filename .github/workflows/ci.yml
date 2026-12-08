@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1"  # Mondays: test against the newest releases of all dependencies
+  workflow_dispatch:
 
 jobs:
   lint:
@@ -13,7 +16,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
-      - run: uv sync --locked --extra sim
+      - run: uv sync --extra sim ${{ github.event_name == 'schedule' && '--upgrade' || '--locked' }}
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
@@ -29,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12", "3.13", "3.14"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -47,7 +50,7 @@ jobs:
         with:
           path: ~/.cache/inspire-hand-teleop/hand_landmarker.task
           key: mediapipe-hand-landmarker-float16-v1
-      - run: uv sync --locked --extra sim
+      - run: uv sync --extra sim ${{ github.event_name == 'schedule' && '--upgrade' || '--locked' }}
       - name: Tests with coverage
         run: >-
           uv run pytest -q --cov --cov-report=term --cov-report=xml
