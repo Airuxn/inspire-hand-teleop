@@ -117,6 +117,8 @@ def _session(args: argparse.Namespace):
     from .session import TeleopSession
 
     session = TeleopSession(Path(args.calibration), args.which)
+    if session.calibration_warning:
+        print(session.calibration_warning)
     if hasattr(args, "min_cutoff"):
         session.filter = OneEuroFilter(min_cutoff=args.min_cutoff, beta=args.beta)
     return session

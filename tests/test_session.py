@@ -1,4 +1,5 @@
 import csv
+import termios
 import threading
 import time
 
@@ -219,3 +220,81 @@ def test_snapshot_reflects_state(session):
     assert wait_until(lambda: session.snapshot().connected)
     snap = session.snapshot()
     assert snap.mock and not snap.camera_on and snap.frame is None
+
+
+def unplug(session: TeleopSession, where: str = "reset_input_buffer") -> None:
+    """Make the serial port fail like a pulled CH340 cable.
+
+    Recorded on the hand: pyserial's reset_input_buffer raises termios.error (not an
+    OSError); write and read raise SerialException (an OSError).
+    """
+
+    def unplugged(*args) -> None:
+        if where == "reset_input_buffer":
+            raise termios.error(5, "Input/output error")
+        raise OSError(5, "Input/output error")
+
+    assert session.hand is not None
+    setattr(session.hand.bus.ser, where, unplugged)
+
+
+@pytest.mark.parametrize("where", ["reset_input_buffer", "write"])
+def test_unplugged_hand_is_reported_and_can_be_reconnected(session, where):
+    session.connect(None, mock=True)
+    session.set_teleop(True)
+    unplug(session, where)
+    assert wait_until(lambda: session.snapshot().connection_lost)
+    snap = session.snapshot()
+    assert not snap.connected and not snap.teleop_on
+    assert snap.connection_lost == "[Errno 5] Input/output error"
+    session.disconnect()  # nothing left to close; must not raise
+    assert session.connect(None, mock=True) == 1
+    assert wait_until(lambda: session.snapshot().connected)
+    assert session.snapshot().connection_lost == ""
+
+
+def test_disconnect_does_not_raise_on_a_dead_port(session):
+    session.connect(None, mock=True)
+    assert session.link is not None and session.hand is not None
+    session.link.stop()  # the port dies before the link notices: disconnect hits it first
+    unplug(session)
+    session.hand.bus.ser.close = lambda: (_ for _ in ()).throw(termios.error(9, "Bad fd"))
+    session.disconnect()
+    assert session.hand is None and session.link is None
+
+
+@pytest.mark.parametrize("content", ['{"open": [1, 2', '{"open": [1, 2]}', "[]"])
+def test_damaged_calibration_falls_back_to_default(tmp_path, content):
+    path = tmp_path / "calib.json"
+    path.write_text(content)
+    s = TeleopSession(path)
+    try:
+        assert not s.calibrated and s.calibration == Calibration()
+        assert "Could not read the calibration" in s.calibration_warning
+        assert (tmp_path / "calib.json.broken").read_text() == content
+        assert not path.exists()
+    finally:
+        s.close()
+
+
+def test_damaged_calibration_that_cannot_be_moved_stays_in_place(tmp_path, monkeypatch):
+    path = tmp_path / "calib.json"
+    path.write_text("{")
+
+    def read_only(self, target):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(type(path), "replace", read_only)
+    s = TeleopSession(path)
+    try:
+        assert "left it in place" in s.calibration_warning and path.exists()
+    finally:
+        s.close()
+
+
+def test_calibration_is_written_atomically(tmp_path):
+    path = tmp_path / "calib.json"
+    Calibration().save(path)
+    Calibration(open=[0.2] * 6).save(path)
+    assert Calibration.load(path).open == [0.2] * 6
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["calib.json"]

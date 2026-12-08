@@ -1,11 +1,11 @@
 [project]
 name = "inspire-hand-teleop"
-version = "0.9.1"
+version = "0.9.2"
 description = "Real-time webcam teleoperation of the Inspire RH56 dexterous hand."
 readme = "README.md"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
 authors = [{ name = "Michaël VH" }]
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 keywords = [
     "robotics",
     "teleoperation",
@@ -21,9 +21,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: System :: Hardware",
@@ -81,7 +78,7 @@ only-include = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
@@ -101,4 +98,4 @@ skip_covered = true
 
 [tool.pyright]
 include = ["inspire_teleop", "tests"]
-pythonVersion = "3.10"
+pythonVersion = "3.14"

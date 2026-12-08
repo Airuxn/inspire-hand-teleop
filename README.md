@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Airuxn/inspire-hand-teleop/actions/workflows/ci.yml/badge.svg)](https://github.com/Airuxn/inspire-hand-teleop/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/Airuxn/inspire-hand-teleop/graph/badge.svg)](https://codecov.io/gh/Airuxn/inspire-hand-teleop)
-![Python](https://img.shields.io/badge/python-3.10%20|%203.12%20|%203.13%20|%203.14-blue)
+![Python](https://img.shields.io/badge/python-3.14-blue)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
 
 Real-time teleoperation of the **Inspire RH56** dexterous hand from an ordinary webcam:
@@ -65,7 +65,8 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 
 ## Install
 
-Requires Linux, Python 3.10+ and [uv](https://docs.astral.sh/uv/).
+Requires Linux, Python 3.14 and [uv](https://docs.astral.sh/uv/); uv downloads Python 3.14
+itself if it is not installed.
 
 ```bash
 git clone https://github.com/Airuxn/inspire-hand-teleop
@@ -98,7 +99,8 @@ The sidebar walks through five steps:
 1. **Connect the hand.** The CH340 adapter is preselected; tick *Simulated hand* to try
    everything without hardware. With the `sim` extra installed, the simulated hand is the
    MuJoCo digital twin and a 3D view of the hand appears next to the camera (see
-   [Digital twin](#digital-twin)).
+   [Digital twin](#digital-twin)). If the USB cable or the power drops, the hand holds its
+   pose and the app shows *Connection lost*; connect again once it is back.
 2. **Camera.** Starts automatically and shows which hand is tracked.
 3. **Test the hand.** One button: clears error flags, moves each finger in turn (slow, low
    force), then zeroes the force sensors (the hand moves by itself for about 15 s) and reports
@@ -291,7 +293,7 @@ The tests need no hand and no webcam:
 - **CLI and routines**: `ports`, `check`, `wiggle`, `step`, `force-zero`, `latency`, `run`,
   error messages and exit codes.
 
-CI runs lint and type checks, then the tests with coverage on Python 3.10, 3.12, 3.13 and 3.14;
+CI runs lint and type checks, then the tests with coverage on Python 3.14;
 the coverage table is shown in each run's summary and uploaded to
 [Codecov](https://codecov.io/gh/Airuxn/inspire-hand-teleop).
 

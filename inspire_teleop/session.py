@@ -76,6 +76,7 @@ class Snapshot:
     hand_detected: bool = False
     handedness: str = ""
     connected: bool = False
+    connection_lost: str = ""  # why the hand was disconnected by itself (cable, power)
     mock: bool = False
     twin: bool = False  # the simulated hand runs the MuJoCo digital twin
     teleop_on: bool = False
@@ -99,11 +100,32 @@ class Snapshot:
     pinch_gap: float = float("nan")  # thumb tip - index tip, in palm lengths
 
 
+def _close_quietly(hand: InspireHand) -> None:
+    try:
+        hand.close()
+    except OSError:  # the adapter is already gone
+        pass
+
+
 class TeleopSession:
     def __init__(self, calibration_path: Path = Path("calibration.json"), which_hand: str = "any"):
         self.calibration_path = calibration_path
         self.which_hand = which_hand
-        self.calibration, self.calibrated = Calibration.load_or_default(calibration_path)
+        self.calibration_warning = ""
+        try:
+            self.calibration, self.calibrated = Calibration.load_or_default(calibration_path)
+        except (ValueError, KeyError, TypeError, OSError) as exc:  # damaged or unreadable file
+            broken = calibration_path.with_name(calibration_path.name + ".broken")
+            try:
+                calibration_path.replace(broken)
+                kept = f"moved it to {broken}"
+            except OSError:
+                kept = "left it in place"
+            self.calibration, self.calibrated = Calibration(), False
+            self.calibration_warning = (
+                f"Could not read the calibration {calibration_path} ({exc}); {kept} and use "
+                "the default calibration. Calibrate again for best tracking."
+            )
         self.filter = OneEuroFilter()
         self.pinch = PinchAssist()
         self.grip = GripLimiter()
@@ -118,6 +140,7 @@ class TeleopSession:
         # simulated hand: None = the MuJoCo twin when installed, else the constant-rate model
         self.use_twin: bool | None = None
         self.twin = False
+        self.connection_lost = ""
         self.teleop_on = False
         self.busy = ""
         self.log_path: Path | None = None
@@ -176,8 +199,8 @@ class TeleopSession:
             hand_id = hand.hand_id()
             hand.set_speeds(self.speed)
             hand.set_forces(self.force)
-        except ModbusError:
-            hand.close()
+        except ModbusError, OSError:
+            _close_quietly(hand)
             raise
         self.hand, self.mock, self.twin = hand, mock, twin
         self.grip.reset()
@@ -189,16 +212,31 @@ class TeleopSession:
 
     def disconnect(self) -> None:
         self.teleop_on = False
+        self.connection_lost = ""
         link, self.link = self.link, None
         hand, self.hand = self.hand, None
         if link is not None:
             link.stop()
         if hand is not None:
-            try:
-                hand.open_all()
-            except ModbusError:
-                pass
-            hand.close()
+            if not (link is not None and link.lost):
+                try:
+                    hand.open_all()
+                except ModbusError, OSError:
+                    pass
+            _close_quietly(hand)
+
+    def _check_link(self) -> None:
+        """Drop a hand whose serial port stopped working; the hand holds its last pose."""
+        link = self.link
+        if link is None or not link.lost:
+            return
+        self.teleop_on = False
+        self.link = None
+        hand, self.hand = self.hand, None
+        link.stop()
+        if hand is not None:
+            _close_quietly(hand)
+        self.connection_lost = link.lost
 
     def set_motion_limits(self, speed: int, force: int) -> None:
         self.speed, self.force = speed, force
@@ -341,12 +379,13 @@ class TeleopSession:
     def _loop(self) -> None:
         seq, fps, last_t = 0, 0.0, time.monotonic()
         while self._running:
+            self._check_link()
             camera, tracker = self.camera, self.tracker
             frame, obs = None, None
             if camera is not None and tracker is not None:
                 try:
                     frame, capture_t, seq = camera.read(seq, timeout=0.5)
-                except (TimeoutError, AttributeError):
+                except TimeoutError, AttributeError:
                     continue
                 frame = cv2.flip(frame, 1)
                 obs = pick_hand(tracker.detect(frame, capture_t), self.which_hand)
@@ -397,6 +436,7 @@ class TeleopSession:
             hand_detected=obs is not None,
             handedness=obs.handedness if obs else "",
             connected=self.hand is not None,
+            connection_lost=self.connection_lost,
             mock=self.mock,
             twin=self.twin,
             teleop_on=self.teleop_on,

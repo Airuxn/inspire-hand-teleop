@@ -48,6 +48,7 @@ class HandLink(threading.Thread):
         self.pipeline_ms = float("nan")
         self.errors = 0
         self.last_error = ""
+        self.lost = ""  # why the serial port stopped working (unplugged, no power); "" = fine
 
         self._lock = threading.Lock()
         self._target: np.ndarray | None = None
@@ -115,6 +116,10 @@ class HandLink(threading.Thread):
             except ModbusError as exc:
                 self.errors += 1
                 self.last_error = str(exc)
+            except OSError as exc:  # serial.SerialException: the port itself is gone
+                self.errors += 1
+                self.last_error = self.lost = str(exc) or type(exc).__name__
+                break
             cycle += 1
             next_t += self.period
             delay = next_t - time.monotonic()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -144,11 +145,16 @@ class Calibration:
             del data["pinch"]
         if data["pinch_robot_angles"] is None:
             del data["pinch_robot_angles"]
-        path.write_text(json.dumps(data, indent=2) + "\n")
+        # write a temporary file and swap it in, so a crash never leaves a half-written file
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n")
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: str | Path) -> Calibration:
         data = json.loads(Path(path).read_text())
+        if not isinstance(data, dict):
+            raise ValueError(f"calibration in {path} must be a JSON object")
         pinch = data.get("pinch")
         pinch_angles = data.get("pinch_angles", list(DEFAULT_PINCH_THUMB_ANGLES))
         proa = data.get("pinch_robot_angles")
