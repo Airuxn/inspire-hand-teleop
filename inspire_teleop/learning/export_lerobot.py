@@ -1,14 +1,16 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["lerobot[dataset]==0.7.0"]
+# dependencies = ["lerobot[training]==0.7.0"]
 # ///
 """Convert recorded demonstrations to a LeRobot dataset (format v3.0).
 
 LeRobot needs numpy < 2.3, which has no Python 3.14 build, so this script runs in its own
-environment; `uv run` creates it from the block above:
+environment, which `uv run` creates from the block above. `inspire-teleop export` and the
+app's Train step run it that way:
 
-    uv run scripts/export_lerobot.py                       # successful episodes only
-    uv run scripts/export_lerobot.py --include-failed --root ~/datasets/rh56_cans
+    uv run inspire-teleop export                           # successful episodes only
+    uv run inspire-teleop export --include-failed --root ~/datasets/rh56_cans
+    uv run inspire-teleop export --task "hold red bull can"
 
 Features per frame:
     observation.images.scene  scene camera (video)
@@ -20,6 +22,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+
+# pyright: reportMissingImports=false
 import json
 import math
 import os
@@ -37,7 +41,7 @@ def demo_dir() -> Path:
     """The folder chosen in the app (inspire_teleop.demos.load_demo_dir), else the default."""
     try:
         return Path(json.loads(SETTINGS.read_text())["demo_dir"])
-    except OSError, ValueError, KeyError, TypeError:
+    except (OSError, ValueError, KeyError, TypeError):
         data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
         return Path(data) / "inspire-hand-teleop" / "demos"
 
@@ -87,17 +91,17 @@ def features(meta: dict) -> dict:
     }
 
 
-def select(demos: Path, include_failed: bool) -> list[Path]:
+def select(demos: Path, include_failed: bool, task: str | None = None) -> list[Path]:
     folders = []
     for meta_file in sorted(demos.glob("episode_*/meta.json")):
         meta = json.loads(meta_file.read_text())
-        if meta["success"] or include_failed:
+        if (meta["success"] or include_failed) and task in (None, meta["task"]):
             folders.append(meta_file.parent)
     return folders
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Convert demonstrations to a LeRobot dataset.")
     default = demo_dir()
     parser.add_argument("--demos", type=Path, default=default, help=f"default {default}")
     parser.add_argument("--repo-id", default="local/inspire_rh56_demos")
@@ -105,11 +109,12 @@ def main() -> int:
         "--root", type=Path, help="output folder (default: LeRobot's cache for --repo-id)"
     )
     parser.add_argument("--include-failed", action="store_true", help="also failed episodes")
+    parser.add_argument("--task", help="only episodes with exactly this task")
     args = parser.parse_args()
 
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-    folders = select(args.demos, args.include_failed)
+    folders = select(args.demos, args.include_failed, args.task)
     if not folders:
         print(f"No episodes to export in {args.demos}", file=sys.stderr)
         return 1

@@ -14,7 +14,16 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QObject,
+    QPointF,
+    QProcess,
+    QProcessEnvironment,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,6 +44,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -53,6 +63,7 @@ from .driver import (
 from .latency import analyze
 from .routines import SWEEP_SPEEDS, hand_check, step_sweep, write_step_csv
 from .session import CALIBRATION_SAMPLES, Snapshot, TeleopSession
+from .training import DEFAULT_STEPS, Progress, TrainingJob, find_uv, task_counts
 from .twin import serial as twin_serial
 
 ORANGE = QColor(255, 170, 0)
@@ -609,8 +620,66 @@ class MainWindow(QMainWindow):
         folder_row.addWidget(self.episodes_label, stretch=1)
         folder_row.addWidget(self.folder_btn)
         v.addLayout(folder_row)
-        self._count_episodes()
         col.addWidget(box)
+
+        # 7. training
+        box = QGroupBox("7  Train a policy")
+        v = QVBoxLayout(box)
+        hint = QLabel(
+            "Trains an ACT policy (LeRobot) on the graphics card from the successful episodes "
+            "of one task: first the episodes are exported (about 6 minutes per 100), then "
+            "the training runs. This laptop's RTX 4070 did about 7 steps per second. The first "
+            "run downloads LeRobot and PyTorch (several GB)."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(hint)
+        grid = QGridLayout()
+        self.train_task = QComboBox()
+        self.train_steps = QSpinBox()
+        self.train_steps.setRange(100, 1_000_000)
+        self.train_steps.setSingleStep(10_000)
+        self.train_steps.setValue(DEFAULT_STEPS)
+        self.train_steps.setToolTip("LeRobot's default for ACT is 100 000 steps.")
+        grid.addWidget(QLabel("Task"), 0, 0)
+        grid.addWidget(self.train_task, 0, 1)
+        grid.addWidget(QLabel("Steps"), 1, 0)
+        grid.addWidget(self.train_steps, 1, 1)
+        v.addLayout(grid)
+        row = QHBoxLayout()
+        self.train_btn = QPushButton("Train")
+        self.train_btn.setMinimumHeight(36)
+        self.train_btn.clicked.connect(self._start_training)
+        self.train_stop_btn = QPushButton("Stop")
+        self.train_stop_btn.clicked.connect(self._stop_training)
+        row.addWidget(self.train_btn, stretch=2)
+        row.addWidget(self.train_stop_btn, stretch=1)
+        v.addLayout(row)
+        self.train_progress = QProgressBar()
+        self.train_progress.setTextVisible(False)
+        self.train_progress.setFixedHeight(8)
+        v.addWidget(self.train_progress)
+        self.train_status = QLabel()
+        self.train_status.setWordWrap(True)
+        v.addWidget(self.train_status)
+        self.loss_plot = pg.PlotWidget()
+        self.loss_plot.setBackground("#151515")
+        self.loss_plot.setFixedHeight(130)
+        self.loss_plot.setLogMode(y=True)
+        self.loss_plot.setLabel("left", "loss")
+        self.loss_plot.setLabel("bottom", "step")
+        self.loss_curve = self.loss_plot.plot(pen=pg.mkPen(ORANGE, width=2))
+        self.loss_plot.setVisible(False)
+        v.addWidget(self.loss_plot)
+        col.addWidget(box)
+        self.train_proc: QProcess | None = None
+        self.train_job: TrainingJob | None = None
+        self.train_phase = ""
+        self.train_episodes = 0
+        self.train_progress_data = Progress()
+        self.train_tail: deque[str] = deque(maxlen=12)
+        self._train_stopping = False
+        self._count_episodes()
 
         # status + log
         self.stats = QLabel()
@@ -759,6 +828,123 @@ class MainWindow(QMainWindow):
             f"{len(episodes)} episodes saved ({good} success, {len(episodes) - good} failed) "
             f"in {self.session.demo_dir}"
         )
+        current = self.train_task.currentData()
+        self.train_task.clear()
+        for task, n in task_counts(self.session.demo_dir).items():
+            self.train_task.addItem(f"{task} ({n} episodes)", task)
+        if current is not None and (i := self.train_task.findData(current)) >= 0:
+            self.train_task.setCurrentIndex(i)
+
+    # training ---------------------------------------------------------------
+
+    def _start_training(self) -> None:
+        task = self.train_task.currentData()
+        if task is None or self.train_proc is not None:
+            return
+        uv = find_uv()
+        if uv is None:
+            self.log("Training needs uv; install it from https://docs.astral.sh/uv/")
+            return
+        self.train_job = TrainingJob(
+            task,
+            self.session.demo_dir,
+            steps=self.train_steps.value(),
+            stamp=time.strftime("%Y%m%d_%H%M%S"),
+        )
+        self.train_job.clear_dataset()
+        self.train_episodes = task_counts(self.session.demo_dir).get(task, 0)
+        self.train_progress_data = Progress()
+        self.loss_curve.setData([], [])
+        self.loss_plot.setVisible(False)
+        self._train_stopping = False
+        self._uv = uv
+        self.log(f"Exporting the episodes of '{task}' to {self.train_job.dataset}")
+        self._run_training_step("export", self.train_job.export_command(uv))
+
+    def _run_training_step(self, phase: str, command: list[str]) -> None:
+        self.train_phase = phase
+        self.train_tail.clear()
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONUNBUFFERED", "1")
+        proc.setProcessEnvironment(env)
+        proc.readyReadStandardOutput.connect(self._training_output)
+        proc.finished.connect(self._training_finished)
+        proc.errorOccurred.connect(self._training_error)
+        self.train_proc = proc
+        proc.start(command[0], command[1:])
+        self._update_training()
+
+    def _training_output(self) -> None:
+        if self.train_proc is None:
+            return
+        text = bytes(self.train_proc.readAllStandardOutput().data()).decode(errors="replace")
+        self.train_progress_data.feed(text)
+        self.train_tail.extend(line for line in re.split(r"[\r\n]+", text) if line.strip())
+
+    def _training_finished(self, code: int, status: QProcess.ExitStatus) -> None:
+        self._training_output()
+        self.train_proc = None
+        job = self.train_job
+        assert job is not None
+        if self._train_stopping:
+            self.log("Training stopped.")
+        elif code != 0 or status != QProcess.ExitStatus.NormalExit:
+            self.log(f"The {self.train_phase} step failed (exit code {code}). Last output:")
+            for line in self.train_tail:
+                self.log(f"  {line[-160:]}")
+        elif self.train_phase == "export":
+            self.log(f"Exported {self.train_progress_data.exported} episodes; training starts.")
+            self._run_training_step("train", job.train_command(self._uv))
+            return
+        else:
+            self.log(f"Training finished. The policy is in {job.model}")
+        self.train_phase = ""
+
+    def _training_error(self, error: QProcess.ProcessError) -> None:
+        """A process that never started sends no `finished`."""
+        if error != QProcess.ProcessError.FailedToStart or self.train_proc is None:
+            return
+        self.log(f"Could not start the {self.train_phase} step: {self.train_proc.errorString()}")
+        self.train_proc = None
+        self.train_phase = ""
+
+    def _stop_training(self) -> None:
+        if self.train_proc is not None:
+            self._train_stopping = True
+            self.train_proc.kill()
+
+    def _update_training(self) -> None:
+        running = self.train_proc is not None
+        self.train_btn.setEnabled(not running and self.train_task.count() > 0)
+        self.train_stop_btn.setEnabled(running)
+        self.train_task.setEnabled(not running)
+        self.train_steps.setEnabled(not running)
+        p = self.train_progress_data
+        if self.train_phase == "export":
+            n = self.train_episodes
+            self.train_progress.setRange(0, max(n, 1))
+            self.train_progress.setValue(p.exported)
+            text = f"{_dot('#ffaa00')} Exporting episode {p.exported}/{n}"
+        elif self.train_phase == "train":
+            self.train_progress.setRange(0, max(p.total_steps, 1))
+            self.train_progress.setValue(p.step)
+            if p.total_steps:
+                text = f"{_dot('#ffaa00')} Training step {p.step:,}/{p.total_steps:,}"
+            else:
+                text = f"{_dot('#ffaa00')} Preparing the training (first run: downloads)…"
+            if p.losses:
+                text += f" · loss {p.losses[-1][1]:.3f}"
+            if len(p.losses) >= 2:
+                steps, losses = zip(*p.losses, strict=True)
+                self.loss_curve.setData(list(steps), list(losses))
+                self.loss_plot.setVisible(True)
+        elif self.train_task.count() == 0:
+            text = f"{_dot(MUTED)} Record successful episodes first"
+        else:
+            text = f"{_dot(MUTED)} Ready to train"
+        self.train_status.setText(text)
 
     def _hand_test(self) -> None:
         self.log("Hand test started. Keep the hand clear.")
@@ -1071,6 +1257,7 @@ class MainWindow(QMainWindow):
         self.latency_btn.setEnabled(snap.teleop_on and not self._latency_end)
 
         self._update_recording(snap)
+        self._update_training()
 
         def fmt(v: float) -> str:
             return "   –" if np.isnan(v) else f"{v:5.1f}"
@@ -1109,6 +1296,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.timer.stop()
+        if self.train_proc is not None:
+            self._train_stopping = True
+            self.train_proc.kill()
+            self.train_proc.waitForFinished(3000)
         self.session.close()
         if self.twin_view is not None:
             self.twin_view.close_renderer()

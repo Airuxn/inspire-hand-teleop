@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -112,6 +113,39 @@ def cmd_latency(args: argparse.Namespace) -> None:
         print(line)
 
 
+def cmd_split(args: argparse.Namespace) -> None:
+    """Split a long demonstration into one episode per grasp, found from the finger forces."""
+    from .demos import SPLIT_ORIGINALS, split_episode
+
+    folder = Path(args.episode).expanduser()
+    if not (folder / "meta.json").exists():
+        sys.exit(f"{folder} is not an episode folder (no meta.json).")
+    created = split_episode(folder)
+    if not created:
+        sys.exit(f"Found fewer than two grasps in {folder}; left it as it is.")
+    for out in created:
+        print(f"{out.name}: {json.loads((out / 'meta.json').read_text())['seconds']:.1f} s")
+    print(f"Split into {len(created)} episodes; moved the original to {SPLIT_ORIGINALS}/.")
+
+
+def _run_learning(script: Path, args: list[str]) -> None:
+    import subprocess
+
+    from .training import find_uv
+
+    uv = find_uv()
+    if uv is None:
+        sys.exit("uv not found; install it from https://docs.astral.sh/uv/")
+    sys.exit(subprocess.run([uv, "run", str(script), *args]).returncode)
+
+
+def cmd_learning(name: str, args: list[str]) -> None:
+    """`export` and `train` hand all their arguments, --help included, to the script."""
+    from .training import EXPORT_SCRIPT, TRAIN_SCRIPT
+
+    _run_learning(EXPORT_SCRIPT if name == "export" else TRAIN_SCRIPT, args)
+
+
 def _session(args: argparse.Namespace):
     from .filters import OneEuroFilter
     from .session import TeleopSession
@@ -217,6 +251,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file", help="latency_*.csv saved by the app")
     p.set_defaults(func=cmd_latency)
 
+    p = sub.add_parser("split", help="split a demonstration episode into one episode per grasp")
+    p.add_argument("episode", help="episode folder recorded by the app")
+    p.set_defaults(func=cmd_split)
+
+    # handled in main(); listed here for --help
+    sub.add_parser("export", help="convert episodes to a LeRobot dataset (--help for options)")
+    sub.add_parser("train", help="train a LeRobot policy; arguments go to lerobot-train")
+
     p = sub.add_parser(
         "calibrate",
         help="record open hand and fist, then optional pinch, thumb in and thumb out (S skips)",
@@ -237,6 +279,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("export", "train"):
+        cmd_learning(argv[0], argv[1:])
     args = build_parser().parse_args(argv)
     try:
         args.func(args)

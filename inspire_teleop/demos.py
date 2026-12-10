@@ -16,6 +16,7 @@ another folder is chosen; the choice is kept in `settings.json` next to the cali
 from __future__ import annotations
 
 import csv
+import itertools
 import json
 import os
 import shutil
@@ -169,6 +170,99 @@ class EpisodeRecorder(threading.Thread):
         }
         (self.folder / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         return self.folder
+
+
+GRASP_GRAMS = 150.0
+SPLIT_ORIGINALS = "split_originals"
+
+
+def find_grasps(
+    forces: np.ndarray,
+    fps: float = FPS,
+    grams: float = GRASP_GRAMS,
+    min_fingers: int = 2,
+    bridge_s: float = 0.5,
+    min_s: float = 0.5,
+) -> list[tuple[int, int]]:
+    """Frame ranges [start, end) where at least `min_fingers` of the four fingers press with
+    more than `grams`; gaps shorter than `bridge_s` are bridged, holds shorter than `min_s`
+    dropped. `forces` has one row per frame and the six actuators as columns."""
+    pressing = (forces[:, :4] > grams).sum(axis=1) >= min_fingers
+    edges = np.flatnonzero(np.diff(np.r_[0, pressing.astype(int), 0]))
+    holds: list[list[int]] = []
+    for start, end in zip(edges[::2], edges[1::2], strict=True):
+        if holds and start - holds[-1][1] < bridge_s * fps:
+            holds[-1][1] = int(end)
+        else:
+            holds.append([int(start), int(end)])
+    return [(a, b) for a, b in holds if b - a >= min_s * fps]
+
+
+def grasp_episodes(grasps: list[tuple[int, int]], frames: int) -> list[tuple[int, int]]:
+    """One frame range per grasp, cut halfway between consecutive grasps."""
+    middles = [(b + a2) // 2 for (_, b), (a2, _) in itertools.pairwise(grasps)]
+    cuts = [0, *middles, frames]
+    return list(zip(cuts[:-1], cuts[1:], strict=True))
+
+
+def split_episode(folder: Path) -> list[Path]:
+    """Split an episode that holds many grasps into one episode per grasp, next to it.
+
+    The original moves to `split_originals/`, where the app and the export skip it. Returns
+    the new episode folders; an episode with fewer than two grasps is left as it is.
+    """
+    meta = json.loads((folder / "meta.json").read_text())
+    with (folder / "frames.csv").open(newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        rows = list(reader)
+    force_cols = [header.index(f"force_{f}") for f in FINGERS]
+    forces = np.array([[float(r[i]) for i in force_cols] for r in rows])
+    grasps = find_grasps(forces, meta["fps"])
+    if len(grasps) < 2:
+        return []
+    ranges = grasp_episodes(grasps, len(rows))
+    video = cv2.VideoCapture(str(folder / "scene.avi"))
+    fourcc = cv2.VideoWriter.fourcc(*"MJPG")
+    size = (meta["width"], meta["height"])
+    t_col = header.index("t")
+    created = []
+    try:
+        for k, (a, b) in enumerate(ranges, start=1):
+            out = folder.with_name(f"{folder.name}_g{k:03d}")
+            out.mkdir()
+            created.append(out)
+            writer = cv2.VideoWriter(str(out / "scene.avi"), fourcc, meta["fps"], size)
+            with (out / "frames.csv").open("w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(header)
+                for i in range(a, b):
+                    ok, image = video.read()
+                    if not ok:
+                        raise ValueError(f"{folder}: video ends at frame {i}")
+                    writer.write(image)
+                    w.writerow([str(i - a), *rows[i][1:]])
+            writer.release()
+            seconds = float(rows[b - 1][t_col]) - float(rows[a][t_col])
+            part = dict(meta)
+            part.update(
+                frames=b - a,
+                seconds=round(seconds, 3),
+                measured_fps=round((b - a - 1) / seconds, 2) if seconds else 0.0,
+                source=folder.name,
+                source_frames=[a, b],
+            )
+            (out / "meta.json").write_text(json.dumps(part, indent=2) + "\n")
+    except Exception:
+        for out in created:
+            shutil.rmtree(out, ignore_errors=True)
+        raise
+    finally:
+        video.release()
+    originals = folder.parent / SPLIT_ORIGINALS
+    originals.mkdir(exist_ok=True)
+    folder.rename(originals / folder.name)
+    return created
 
 
 def list_episodes(root: Path) -> list[dict]:

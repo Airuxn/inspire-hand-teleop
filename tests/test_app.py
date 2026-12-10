@@ -398,3 +398,117 @@ def test_scene_camera_errors_are_logged(qapp, window, monkeypatch):
     window.scene_combo.setCurrentText("2")
     window.scene_btn.click()
     assert "Scene camera error: cannot open camera 2" in log_text(window)
+
+
+def fake_job_commands(monkeypatch, export_code: str, train_code: str) -> None:
+    """The training block runs these Python snippets instead of LeRobot through uv."""
+    import sys
+
+    from inspire_teleop import training
+
+    monkeypatch.setattr(app_module, "find_uv", lambda: "uv")
+    monkeypatch.setattr(
+        training.TrainingJob, "export_command", lambda self, uv: [sys.executable, "-c", export_code]
+    )
+    monkeypatch.setattr(
+        training.TrainingJob, "train_command", lambda self, uv: [sys.executable, "-c", train_code]
+    )
+
+
+def saved_episodes(win, demo_root, n: int, task: str = "hold can") -> None:
+    import json
+
+    for i in range(n):
+        folder = demo_root / f"episode_{i:03d}"
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps({"task": task, "success": True}))
+    win._count_episodes()
+
+
+EXPORT_OK = (
+    "import time\n"
+    "for i in range(2): print(f'episode_{i}: 5 frames, success, task x', flush=True)\n"
+    "time.sleep(0.3)"
+)
+TRAIN_OK = (
+    "import sys, time\n"
+    "for s in (100, 200, 300):\n"
+    "    sys.stderr.write(f'\\rTraining: x%|#| {s}/300 [00:01<00:01] INFO step:{s} smpl:8 "
+    "loss:{9 / s:.3f} grdn:1\\n'); sys.stderr.flush(); time.sleep(0.2)"
+)
+
+
+def test_training_exports_then_trains(qapp, window, demo_root, monkeypatch):
+    win = window
+    assert "Record successful episodes first" in win.train_status.text() or pump(
+        qapp, lambda: "Record successful episodes first" in win.train_status.text()
+    )
+    assert not win.train_btn.isEnabled()
+    saved_episodes(win, demo_root, 2)
+    assert win.train_task.currentText() == "hold can (2 episodes)"
+    fake_job_commands(monkeypatch, EXPORT_OK, TRAIN_OK)
+    win.train_steps.setValue(300)
+    assert pump(qapp, lambda: win.train_btn.isEnabled())
+    win.train_btn.click()
+    assert "Exporting the episodes of 'hold can'" in log_text(win)
+    assert not win.train_task.isEnabled() and win.train_stop_btn.isEnabled()
+    assert pump(qapp, lambda: "Exporting episode 2/2" in win.train_status.text())
+    assert pump(qapp, lambda: "Exported 2 episodes; training starts." in log_text(win))
+    assert pump(qapp, lambda: "Training step" in win.train_status.text())
+    assert pump(qapp, lambda: "Training finished. The policy is in" in log_text(win))
+    assert win.train_job is not None
+    assert str(win.train_job.model) in log_text(win)
+    assert win.train_progress_data.losses == [(100, 0.09), (200, 0.045), (300, 0.03)]
+    assert pump(qapp, lambda: "Ready to train" in win.train_status.text())
+    assert win.loss_plot.isVisible() and win.train_task.isEnabled()
+
+
+def test_a_failed_training_step_shows_its_output(qapp, window, demo_root, monkeypatch):
+    win = window
+    saved_episodes(win, demo_root, 1)
+    fake_job_commands(monkeypatch, "import sys; print('no GPU found'); sys.exit(2)", "")
+    win.train_btn.click()
+    assert pump(qapp, lambda: "The export step failed (exit code 2)" in log_text(win))
+    assert "  no GPU found" in log_text(win)
+    assert pump(qapp, lambda: win.train_btn.isEnabled())
+
+
+def test_training_can_be_stopped(qapp, window, demo_root, monkeypatch):
+    win = window
+    saved_episodes(win, demo_root, 1)
+    fake_job_commands(monkeypatch, EXPORT_OK, "import time; time.sleep(30)")
+    win.train_btn.click()
+    assert pump(qapp, lambda: win.train_phase == "train")
+    assert pump(qapp, lambda: "Preparing the training" in win.train_status.text())
+    win.train_stop_btn.click()
+    assert pump(qapp, lambda: "Training stopped." in log_text(win))
+    assert pump(qapp, lambda: win.train_btn.isEnabled())
+    win.train_btn.click()
+    assert pump(qapp, lambda: win.train_phase == "train")
+    win.close()
+    assert win.train_proc is None
+
+
+def test_a_training_step_that_cannot_start_is_reported(qapp, window, demo_root, monkeypatch):
+    from inspire_teleop import training
+
+    win = window
+    win._start_training()  # no task yet
+    win._training_output()  # no process
+    assert win.train_proc is None
+    saved_episodes(win, demo_root, 1)
+    monkeypatch.setattr(app_module, "find_uv", lambda: "uv")
+    missing = ["/nonexistent/uv", "run"]
+    monkeypatch.setattr(training.TrainingJob, "export_command", lambda self, uv: missing)
+    win.train_btn.click()
+    assert pump(qapp, lambda: "Could not start the export step" in log_text(win))
+    assert win.train_proc is None and win.train_phase == ""
+    assert pump(qapp, lambda: win.train_btn.isEnabled())
+
+
+def test_training_without_uv_says_how_to_get_it(qapp, window, demo_root, monkeypatch):
+    saved_episodes(window, demo_root, 1)
+    monkeypatch.setattr(app_module, "find_uv", lambda: None)
+    window.train_btn.click()
+    assert "Training needs uv" in log_text(window)
+    assert window.train_proc is None

@@ -101,7 +101,7 @@ details are in [docs/hardware.md](docs/hardware.md).
 uv run inspire-teleop app
 ```
 
-The sidebar walks through six steps:
+The sidebar walks through seven steps:
 
 1. **Connect the hand.** The CH340 adapter is preselected; tick *Simulated hand* to try
    everything without hardware. With the `sim` extra installed, the simulated hand is the
@@ -138,7 +138,12 @@ The sidebar walks through six steps:
    another one, for example on a disk that is backed up, and the app remembers it (see
    [Demonstrations](#demonstrations)). If the
    hand disconnects or the scene camera stops, the episode is saved as failed with the
-   reason in its metadata.
+   reason in its metadata. Record one grasp per episode; a long recording with many grasps
+   can be split afterwards with `inspire-teleop split`.
+7. **Train a policy.** Pick a task (the list shows its successful episodes) and the number of
+   steps, then press *Train*. The app exports those episodes to a LeRobot dataset and trains
+   an ACT policy on the graphics card, with a progress bar, the loss curve and *Stop*. The
+   app log names the folder of the trained policy (see [Training](#training)).
 
 ### Command line
 
@@ -154,6 +159,9 @@ inspire-teleop calibrate                  # open hand, fist, then optional pinch
 inspire-teleop run                        # teleoperate in a minimal keyboard-driven window
 inspire-teleop run --mock                 # same, with a simulated hand
 inspire-teleop run --log run.csv --record demo.mp4
+inspire-teleop split <episode folder>     # one episode per grasp, found from the forces
+inspire-teleop export --task "hold can"   # episodes -> LeRobot dataset (--help for options)
+inspire-teleop train --dataset.repo_id=... # arguments go to lerobot-train
 ```
 
 The `run` window shows the predicted angles as blue ticks and lists the actuators that stay
@@ -200,24 +208,62 @@ While an episode records, the hand link reads angles and forces every cycle (60 
 of every third, so each camera frame gets a fresh state. The webcam that tracks your hand is
 not saved.
 
-`scripts/export_lerobot.py` converts the successful episodes to a LeRobot dataset (format
-v3.0) with the features `observation.images.scene` (video), `observation.state` (12 values)
-and `action` (6 values). LeRobot needs numpy below 2.3, which has no Python 3.14 build, so
-the script declares its own environment (Python 3.13, `lerobot[dataset]==0.7.0`) and `uv
-run` builds it on the first run (several GB, PyTorch included):
+`inspire-teleop split <episode folder>` turns a recording that holds many grasps into one
+episode per grasp. A grasp is at least two of the four fingers pressing with more than 150 g
+for 0.5 s or longer (gaps under 0.5 s bridged); the cuts fall halfway between grasps. The
+original moves to `split_originals/`, where the app and the export skip it. On an 8-minute
+recording of a Red Bull can handed to the hand, this found 100 grasps of 2.6 to 8.6 s; each
+part held exactly one grasp, the parts covered all 14 526 frames, and re-encoding the video
+changed the frames by 1.25 / 255 on average.
+
+`inspire-teleop export` converts the successful episodes to a LeRobot dataset (format v3.0)
+with the features `observation.images.scene` (video), `observation.state` (12 values) and
+`action` (6 values). LeRobot needs numpy below 2.3, which has no Python 3.14 build, so the
+export and the training are scripts in `inspire_teleop/learning/` that declare their own
+environment (Python 3.13, `lerobot[training]==0.7.0`); `uv run` builds it on the first run
+(several GB, PyTorch included) and both reuse it:
 
 ```bash
-uv run scripts/export_lerobot.py                                   # successes only
-uv run scripts/export_lerobot.py --include-failed --root ~/datasets/rh56_cans
+inspire-teleop export                                   # successes only
+inspire-teleop export --task "hold red bull can"        # one task
+inspire-teleop export --include-failed --root ~/datasets/rh56_cans
 ```
 
-The script reads episodes from the folder chosen in the app (`--demos` overrides it).
+The export reads episodes from the folder chosen in the app (`--demos` overrides it).
 Without `--root` the dataset goes to LeRobot's cache under the `--repo-id` (default
 `local/inspire_rh56_demos`). LeRobot timestamps frames as index / fps; the script warns when
 an episode's measured frame rate is more than 10 % off. In a round trip with the simulated
 hand (3 episodes of 89 frames, one failed), the export held the two successful episodes and
 `LeRobotDataset` returned the recorded state and action exactly; the AV1-encoded images
 differed from the recorded frames by 0.5 % on average.
+
+### Training
+
+The app's *Train* step runs two commands one after the other and reads their output for the
+progress bar and the loss curve:
+
+1. the export of the task's successful episodes to
+   `~/.local/share/inspire-hand-teleop/datasets/<task>/` (rebuilt on every run, since
+   LeRobot does not write into an existing dataset);
+2. `lerobot-train` with an ACT policy on the GPU (`--policy.type=act --policy.device=cuda`),
+   batch size 8, into `~/.local/share/inspire-hand-teleop/policies/<task>_<date>_<time>/`.
+   The trained policy is in `checkpoints/last/pretrained_model`; LeRobot also keeps a
+   checkpoint every 20 000 steps.
+
+On this project's laptop (RTX 4070 laptop GPU, 8 GB), exporting 100 Red Bull episodes took
+6.6 minutes, and ACT trained at about 7 steps per second with at most 3.2 GB of graphics
+memory in use, so LeRobot's default of 100 000 steps takes about 4 hours. Closing the app or
+pressing *Stop* ends the training; the checkpoints written so far stay. The same steps from
+a terminal:
+
+```bash
+inspire-teleop export --task "hold red bull can" --repo-id local/hold_red_bull_can \
+    --root ~/.local/share/inspire-hand-teleop/datasets/hold_red_bull_can
+inspire-teleop train --dataset.repo_id=local/hold_red_bull_can \
+    --dataset.root=$HOME/.local/share/inspire-hand-teleop/datasets/hold_red_bull_can \
+    --policy.type=act --policy.device=cuda --policy.push_to_hub=false \
+    --output_dir=$HOME/.local/share/inspire-hand-teleop/policies/hold_red_bull_can
+```
 
 ## How it works
 
@@ -312,7 +358,10 @@ inspire_teleop/
   filters.py     One Euro filter
   link.py        fixed-rate hand link thread with CSV logging
   shadow.py      predicted angles from the sent commands, fingers behind the prediction
-  demos.py       demonstration episodes: scene camera video, state and action per frame
+  demos.py       demonstration episodes: scene camera video, state and action per frame;
+                 splitting a recording into one episode per grasp
+  training.py    export and training commands for the app and the CLI, progress parsing
+  learning/      LeRobot export and training scripts, run in their own environment
   grasp.py       contact and grasp detection from the force sensors
   session.py     camera -> tracking -> retargeting -> hand pipeline
   calibration_flow.py  guided calibration steps of the app
@@ -324,8 +373,7 @@ inspire_teleop/
   assets/        app icon
   twin/          digital twin: fitted actuator model, MuJoCo model, DigitalTwin, the
                  emulated serial port on the twin and the app's 3D rendering
-scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison,
-                 LeRobot export
+scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison
 tests/           unit, vision and headless app tests (no hardware or webcam needed)
 docs/            hardware notes, digital twin, measured data and images
 ```
@@ -366,6 +414,11 @@ The tests need no hand and no webcam:
   `frames.csv`; failed episodes keep their label, discarded ones are deleted; a lost
   connection or stopped scene camera saves the episode as failed; the app records, saves and
   discards episodes through its buttons.
+- **Splitting and training**: a recorded episode with three grasps splits into three
+  episodes with identical rows and matching video frames; the export drops frames before
+  the first command and rejects gaps; progress is parsed from real LeRobot output; the app
+  runs export and training as processes (stand-ins for LeRobot), shows failures with their
+  output, and stops them. The LeRobot scripts are checked to parse as Python 3.12.
 - **CLI and routines**: `ports`, `check`, `wiggle`, `step`, `force-zero`, `latency`, `run`,
   error messages and exit codes.
 
@@ -396,7 +449,8 @@ for dependency and GitHub Actions updates.
 - [x] Predicted versus measured per finger during teleoperation, from a shadow twin
 - [x] Record teleoperated demonstrations (scene camera, state and action per frame) and
       export them to a LeRobot dataset
-- [ ] Train imitation-learning / VLA grasp policies on the recorded demonstrations
+- [x] Train an ACT policy from the app on the recorded demonstrations (LeRobot)
+- [ ] Run a trained policy on the hand and measure how often it succeeds
 - [ ] RL grasping in simulation, transferred to the physical hand
 
 ---

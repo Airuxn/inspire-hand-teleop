@@ -5,6 +5,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
+### Added
+
+- Step 7 in the app, Train a policy: pick a task and the number of steps, press *Train*. The
+  app exports the task's successful episodes to a LeRobot dataset in
+  `~/.local/share/inspire-hand-teleop/datasets/` and trains an ACT policy on the GPU into
+  `~/.local/share/inspire-hand-teleop/policies/`, with a progress bar, the loss curve and
+  *Stop*; a failed step shows its last output in the app log. On an RTX 4070 laptop GPU,
+  100 episodes exported in 6.6 minutes and ACT trained at about 7 steps per second using at
+  most 3.2 GB of graphics memory.
+- `inspire-teleop split <episode>` turns a recording with many grasps into one episode per
+  grasp, found from the finger forces and cut halfway between grasps; the original moves to
+  `split_originals/`. An 8-minute recording split into 100 episodes with one grasp each.
+- `inspire-teleop export` and `inspire-teleop train` run the LeRobot export and
+  `lerobot-train` in LeRobot's environment and pass all their arguments on.
+- The export takes `--task` to export the episodes of one task.
+
+### Changed
+
+- The LeRobot export moved from `scripts/export_lerobot.py` into the package
+  (`inspire_teleop/learning/`), next to the new training script, so the installed app finds
+  them. Both declare `lerobot[training]==0.7.0` and share one environment.
+
+### Fixed
+
+- The LeRobot export in 0.12.0 did not start: the formatter had removed the parentheses
+  from an `except` with several exception types, which only Python 3.14 accepts, and the
+  script runs on Python 3.13. Ruff now treats the LeRobot scripts as Python 3.12 code, and a
+  test parses them with the Python 3.12 grammar.
+
 ## [0.12.0] - 2026-12-10
 
 ### Added
@@ -337,7 +368,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.2...v0.10.0
