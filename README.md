@@ -57,11 +57,14 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 - **MuJoCo digital twin** of the right RH56: actuator dead time, speed and end offsets fitted
   to the measured step responses, validated against teleoperation recordings
   ([docs/twin.md](docs/twin.md)).
+- **Predicted versus measured**: during teleoperation a shadow twin gets the same commands as
+  the hand. The bars show where each actuator should be by now, and the app names the fingers
+  that stay behind, held up by an object or another finger.
 - **Simulated hand** that runs the real driver over an emulated serial port, so everything
   works without hardware and is covered by tests. With MuJoCo installed, its actuators are
   the digital twin.
-- **CSV logging** of targets, measured angles and forces for analysis and system
-  identification.
+- **CSV logging** of targets, measured and predicted angles and forces for analysis and
+  system identification.
 
 ## Install
 
@@ -114,11 +117,15 @@ The sidebar walks through five steps:
    `~/.config/inspire-hand-teleop/calibration.json`.
 
    ![Calibration step 2 of 5: instructions above the camera view](docs/images/calibration.png)
-5. **Teleoperate.** Start/pause, open the hand, adjust speed, grip force and smoothing, and
-   optionally log to CSV. Below the pinch status the app shows which fingers touch something
+5. **Teleoperate.** Start/pause, open the hand, adjust speed, grip force and smoothing. Each
+   teleoperation session is logged to its own CSV in `~/.config/inspire-hand-teleop/logs/`
+   (`teleop_<date>_<time>.csv`, about 0.3 MB per minute of motion); the app log names the
+   file, and unticking *Log each teleoperation session to CSV* turns it off. Below the pinch status the app shows which fingers touch something
    and whether the hand holds an object; contact forces turn green in the bars. *Gentle grip*
    stops each finger once its force reaches the limit you set (low for a plastic cup, high
-   for heavy objects), even when you make a full fist.
+   for heavy objects), even when you make a full fist. Blue ticks next to each bar show where
+   the twin predicts the actuator should be by now; when one stays behind that, its bar turns
+   red and the status line names it ([predicted versus measured](#how-it-works)).
 
 ### Command line
 
@@ -136,7 +143,8 @@ inspire-teleop run --mock                 # same, with a simulated hand
 inspire-teleop run --log run.csv --record demo.mp4
 ```
 
-Keys in the `run` window: `space` pause/resume (the hand holds its pose), `o` open hand,
+The `run` window shows the predicted angles as blue ticks and lists the actuators that stay
+behind them. Keys in the `run` window: `space` pause/resume (the hand holds its pose), `o` open hand,
 `r` reset filter, `q`/`esc` quit (the hand opens on exit). If the tracked hand leaves the
 image, the robot hand holds its last pose.
 
@@ -211,6 +219,17 @@ With *Gentle grip* on, a finger whose force reaches the limit you set stops clos
 your hand opens past that point. The sensors cannot tell light from heavy objects, so the
 limit is yours to choose.
 
+**Predicted versus measured.** The hand link feeds every command it writes into a shadow
+hand (`shadow.py`) that predicts where each actuator should be: the MuJoCo twin when the
+`sim` extra is installed, otherwise the fitted actuator model alone (which does not know that
+the thumb stops on the index). An actuator that stays more than 150 units further from its
+target than the prediction, for at least 0.3 s, is reported as behind the prediction. It
+clears once the gap drops below 75 units. On the recordings in `docs/data` the twin flags
+nothing during 20 s of free teleoperation except a single thumb-bend reading, and flags all
+four fingers holding a deodorant bottle, 1.3 s after the closing command at speed 300
+([details](docs/twin.md#predicted-versus-measured-in-the-app)). The shadow starts from the
+measured pose each time teleoperation starts; hardware routines do not go through it.
+
 **Driver.** Each response is read by its exact expected length and its CRC is verified, so a
 request takes as long as the serial transfer and the hand's reply, not a fixed delay. The
 hand link runs on its own thread at a fixed rate: vision never blocks on serial I/O, and the
@@ -245,6 +264,7 @@ inspire_teleop/
   pinch.py       pinch detection and the pinch assist grasp sequence
   filters.py     One Euro filter
   link.py        fixed-rate hand link thread with CSV logging
+  shadow.py      predicted angles from the sent commands, fingers behind the prediction
   grasp.py       contact and grasp detection from the force sensors
   session.py     camera -> tracking -> retargeting -> hand pipeline
   calibration_flow.py  guided calibration steps of the app
@@ -290,6 +310,9 @@ The tests need no hand and no webcam:
   MuJoCo twin follows commands and the thumb stops on the closed fingers. The simulated
   hand runs on the twin through the session and the app, and the 3D view renders offscreen
   (EGL). Skipped without the `sim` extra.
+- **Predicted versus measured**: the teleoperation and bottle recordings are replayed through
+  the shadow twin and the lag detector (nothing flagged in free motion, all four fingers on
+  the bottle); a simulated object under the index is flagged through the session and the app.
 - **CLI and routines**: `ports`, `check`, `wiggle`, `step`, `force-zero`, `latency`, `run`,
   error messages and exit codes.
 
@@ -317,6 +340,7 @@ for dependency and GitHub Actions updates.
 - [x] MuJoCo digital twin of the hand, with actuator parameters fitted to measured step
       responses (system identification) and a sim-vs-real comparison
       ([results](docs/twin.md))
+- [x] Predicted versus measured per finger during teleoperation, from a shadow twin
 - [ ] Record teleoperated demonstrations (camera + actions) and train imitation-learning /
       VLA grasp policies
 - [ ] RL grasping in simulation, transferred to the physical hand

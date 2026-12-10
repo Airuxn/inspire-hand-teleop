@@ -14,13 +14,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -56,6 +55,7 @@ from .twin import serial as twin_serial
 ORANGE = QColor(255, 170, 0)
 GREEN = QColor(80, 220, 100)
 RED = QColor(230, 80, 70)
+BLUE = QColor(90, 180, 255)
 MUTED = "#9aa0a6"
 FINGER_LABELS = ("Little", "Ring", "Middle", "Index", "Thumb\nbend", "Thumb\nrotate")
 HISTORY_S = 10.0
@@ -156,22 +156,28 @@ class TwinView(QLabel):
 
 
 class FingerBars(QWidget):
-    """Per-actuator closure: filled bar = webcam target, line = measured on the hand."""
+    """Per-actuator closure: filled bar = webcam target, line = measured on the hand,
+    blue ticks = predicted by the shadow twin."""
 
     def __init__(self):
         super().__init__()
         self.target: np.ndarray | None = None
         self.actual = np.full(NUM_DOF, np.nan)
+        self.predicted = np.full(NUM_DOF, np.nan)
+        self.lagging = np.zeros(NUM_DOF, dtype=bool)
         self.forces = np.full(NUM_DOF, np.nan)
         self.contact = np.zeros(NUM_DOF, dtype=bool)
         self.setMinimumSize(360, 220)
         self.setToolTip(
             "Orange bar: closure the webcam asks for. Green line: closure measured on the hand. "
+            "Blue ticks: where the twin predicts the actuator should be by now; a red outline "
+            "means the actuator stays behind that (an object or another finger in the way). "
             "F: fingertip force in grams, green when the finger touches something."
         )
 
     def update_values(self, snap: Snapshot) -> None:
         self.target, self.actual, self.forces = snap.target, snap.actual, snap.forces
+        self.predicted, self.lagging = snap.predicted, snap.lagging
         self.contact = snap.contact
         self.update()
 
@@ -187,12 +193,12 @@ class FingerBars(QWidget):
         p.drawText(
             QRectF(0, 0, w, 18),
             Qt.AlignmentFlag.AlignLeft,
-            "Closure per actuator   (orange = target, green = measured, F = force in g)",
+            "Closure  (orange target, green measured, blue predicted, F force in g)",
         )
         for i in range(NUM_DOF):
             x = slot * i + (slot - bar_w) / 2
             frame = QRectF(x, top, bar_w, bottom - top)
-            p.setPen(QColor(70, 70, 70))
+            p.setPen(pg.mkPen(RED, width=2) if self.lagging[i] else QColor(70, 70, 70))
             p.setBrush(QColor(30, 30, 30))
             p.drawRoundedRect(frame, 4, 4)
             if self.target is not None:
@@ -205,7 +211,13 @@ class FingerBars(QWidget):
                 y = bottom - (1 - self.actual[i] / 1000) * (bottom - top)
                 p.setPen(pg.mkPen(GREEN, width=3))
                 p.drawLine(int(x - 5), int(y), int(x + bar_w + 5), int(y))
-            p.setPen(QColor(220, 220, 220))
+            if not np.isnan(self.predicted[i]):
+                y = bottom - (1 - self.predicted[i] / 1000) * (bottom - top)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(BLUE)
+                for edge, tip in ((x - 10, x - 2), (x + bar_w + 10, x + bar_w + 2)):
+                    p.drawPolygon([QPointF(edge, y - 5), QPointF(tip, y), QPointF(edge, y + 5)])
+            p.setPen(RED if self.lagging[i] else QColor(220, 220, 220))
             label_rect = QRectF(slot * i, bottom + 4, slot, 34)
             p.drawText(label_rect, Qt.AlignmentFlag.AlignHCenter, FINGER_LABELS[i])
             if not np.isnan(self.forces[i]):
@@ -238,7 +250,7 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge()
         self.bridge.message.connect(self.log)
         self.bridge.routine_done.connect(self._routine_done)
-        self.history: deque[tuple[float, float, float]] = deque()
+        self.history: deque[tuple[float, float, float, float]] = deque()
         self._last_snapshot = Snapshot()
         self.latency_seconds = 10
         self._latency_end = 0.0
@@ -304,6 +316,9 @@ class MainWindow(QMainWindow):
         self.plot.addLegend(offset=(10, 10))
         self.curve_target = self.plot.plot(pen=pg.mkPen(ORANGE, width=2), name="webcam target")
         self.curve_actual = self.plot.plot(pen=pg.mkPen(GREEN, width=2), name="measured on hand")
+        self.curve_predicted = self.plot.plot(
+            pen=pg.mkPen(BLUE, width=1.5, style=Qt.PenStyle.DashLine), name="predicted by twin"
+        )
         plot_box.addWidget(self.plot)
         bottom.addLayout(plot_box, stretch=1)
         layout.addLayout(bottom, stretch=2)
@@ -512,8 +527,21 @@ class MainWindow(QMainWindow):
         v.addLayout(gentle_grid)
         self.grasp_status = QLabel()
         v.addWidget(self.grasp_status)
-        self.log_check = QCheckBox("Log targets and measurements to CSV")
+        self.lag_status = QLabel()
+        self.lag_status.setWordWrap(True)
+        self.lag_status.setToolTip(
+            "A shadow twin gets the same commands as the hand and predicts where each actuator "
+            "should be. An actuator that stays more than 150 units behind that for 0.3 s is "
+            "blocked by something the twin does not know about."
+        )
+        v.addWidget(self.lag_status)
+        self.log_check = QCheckBox("Log each teleoperation session to CSV")
+        self.log_check.setToolTip(
+            "Targets, measured and predicted angles, forces, contact and lag flags, one file "
+            f"per session in {self.session.calibration_path.parent / 'logs'}"
+        )
         self.log_check.toggled.connect(self._toggle_logging)
+        self.log_check.setChecked(True)
         v.addWidget(self.log_check)
         col.addWidget(box)
 
@@ -790,18 +818,10 @@ class MainWindow(QMainWindow):
         self.session.filter.min_cutoff = 0.3 * 20 ** (1 - value / 100)
 
     def _toggle_logging(self, on: bool) -> None:
+        folder = self.session.calibration_path.parent / "logs"
+        self.session.set_auto_log(folder if on else None)
         if not on:
-            self.session.set_logging(None)
-            self.log("CSV logging stopped.")
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Log to CSV", f"teleop_{time.strftime('%Y%m%d_%H%M%S')}.csv", "CSV (*.csv)"
-        )
-        if not path:
-            self.log_check.setChecked(False)
-            return
-        self.session.set_logging(Path(path))
-        self.log(f"Logging to {path}")
+            self.log("CSV logging off.")
 
     # refresh --------------------------------------------------------------
 
@@ -814,6 +834,12 @@ class MainWindow(QMainWindow):
                 f"Lost the connection to the hand ({snap.connection_lost}). It holds its last "
                 "pose. Check the USB cable and the power supply, then connect again."
             )
+        was_logging = self._last_snapshot.logging_to
+        if snap.logging_to != was_logging:
+            if was_logging:
+                self.log(f"Saved the log to {was_logging}")
+            if snap.logging_to:
+                self.log(f"Logging to {snap.logging_to}")
         self._last_snapshot = snap
         self.bars.update_values(snap)
         if self.twin_view is not None:
@@ -825,13 +851,14 @@ class MainWindow(QMainWindow):
         i = self.plot_finger.currentIndex()
         now = time.monotonic()
         target = snap.target[i] if snap.target is not None else np.nan
-        self.history.append((now, target, snap.actual[i]))
+        self.history.append((now, target, snap.actual[i], snap.predicted[i]))
         while self.history and now - self.history[0][0] > HISTORY_S:
             self.history.popleft()
         data = np.array(self.history)
         t = data[:, 0] - now
         self.curve_target.setData(t, data[:, 1], connect="finite")
         self.curve_actual.setData(t, data[:, 2], connect="finite")
+        self.curve_predicted.setData(t, data[:, 3], connect="finite")
 
     def _update_controls(self, snap: Snapshot) -> None:
         connected, busy = snap.connected, bool(snap.busy)
@@ -879,6 +906,17 @@ class MainWindow(QMainWindow):
         if snap.held.any():
             text += f"<br>Gentle grip stopped: {names(snap.held)}"
         self.grasp_status.setText(text)
+
+        if np.isnan(snap.predicted).all():
+            text = f"{_dot(MUTED)} Prediction starts with teleoperation"
+        elif snap.lagging.any():
+            text = (
+                f"{_dot('#e65046')} Behind the prediction: {names(snap.lagging)} "
+                "(an object or another finger in the way)"
+            )
+        else:
+            text = f"{_dot('#5ab4ff')} Following the prediction ({snap.shadow_model})"
+        self.lag_status.setText(text)
 
         for btn in (self.test_btn, self.step_btn, self.open_btn):
             btn.setEnabled(connected and not busy)

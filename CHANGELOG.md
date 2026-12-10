@@ -5,6 +5,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### Added
+
+- Predicted versus measured per actuator during teleoperation. A shadow twin receives every
+  command the hand link sends and predicts where each actuator should be: the MuJoCo twin
+  when the `sim` extra is installed (thumb against index and middle finger included), else
+  the fitted actuator model. Blue ticks in the app's bars and a dashed blue line in the
+  history plot show the prediction. An actuator that stays more than 150 units behind it for
+  0.3 s gets a red bar, and a status line names it (an object or another finger in the way).
+  The `run` window shows the same. On the recordings in `docs/data` the twin flags one
+  thumb-bend reading in 20 s of free teleoperation and all four fingers on a deodorant
+  bottle; `docs/twin.md` has the threshold evaluation. On the physical hand, in six grasps
+  of an empty Red Bull can, every finger that touched the can was flagged, 0.25–0.66 s after
+  contact began (thumb bend 0.65–0.77 s), including fingers whose force stayed below the 150 g
+  contact threshold. Known false flag: thumb rotate, for about 2 s, in a fist with the thumb
+  bent fully closed, where the real thumb stops rotating earlier than the twin's.
+- The CSV log has `predicted_<actuator>` and `lagging_<actuator>` columns.
+
+### Changed
+
+- The app logs every teleoperation session to its own CSV in
+  `~/.config/inspire-hand-teleop/logs/` (`teleop_<date>_<time>.csv`), from start until pause,
+  *Open hand*, a hardware routine, calibration, disconnect or a lost connection. The app log
+  names each file. Logging is on by default; unticking *Log each teleoperation session to
+  CSV* turns it off, and there is no file dialog anymore. Before, nothing was logged unless
+  you ticked the box and picked a file. `inspire-teleop run --log` is unchanged.
+
 ## [0.9.2] - 2026-12-08
 
 ### Changed
@@ -267,7 +295,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.8.0...v0.9.0

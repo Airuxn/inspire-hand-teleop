@@ -49,7 +49,7 @@ def log_text(win) -> str:
     return win.log_view.toPlainText()
 
 
-def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
+def test_full_user_flow(qapp, window, tmp_path):
     win = window
     assert pump(qapp, lambda: win.session.snapshot().hand_detected)
     assert win.mock_check.isChecked(), "no serial ports -> simulated hand preselected"
@@ -96,13 +96,11 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
     assert not win.flow_banner.isVisible() and win.calib_start_btn.isVisible()
     assert (tmp_path / "calib.json").exists()
 
-    log_file = tmp_path / "log.csv"
-    monkeypatch.setattr(
-        app_module.QFileDialog, "getSaveFileName", lambda *a, **k: (str(log_file), "")
-    )
-    win.log_check.setChecked(True)
+    assert win.log_check.isChecked(), "every teleoperation session is logged by default"
 
     win.teleop_btn.click()
+    (log_file,) = (tmp_path / "logs").glob("teleop_*.csv")
+    assert pump(qapp, lambda: f"Logging to {log_file}" in log_text(win))
     index, ring = FINGERS.index("index"), FINGERS.index("ring")
     assert pump(
         qapp,
@@ -137,8 +135,13 @@ def test_full_user_flow(qapp, window, tmp_path, monkeypatch):
 
     win.open_btn.click()
     assert not win.session.teleop_on
-    win.log_check.setChecked(False)
+    assert pump(qapp, lambda: f"Saved the log to {log_file}" in log_text(win))
     assert len(log_file.read_text().splitlines()) > 1
+    win.log_check.setChecked(False)
+    assert "CSV logging off." in log_text(win)
+    win.teleop_btn.click()
+    win.teleop_btn.click()
+    assert len(list((tmp_path / "logs").glob("teleop_*.csv"))) == 1
 
     win.connect_btn.click()
     assert pump(qapp, lambda: win.connect_btn.text() == "Connect")
@@ -160,6 +163,26 @@ def test_grasp_status_line(qapp, window):
     win._update_controls(app_module.Snapshot(contact=held, grasping=True, held=held))
     text = win.grasp_status.text()
     assert "Holding an object" in text and "Gentle grip stopped: Index, Thumb bend" in text
+
+
+def test_prediction_status_line_and_bars(qapp, window):
+    win = window
+    win._update_controls(app_module.Snapshot())
+    assert "Prediction starts with teleoperation" in win.lag_status.text()
+    predicted = np.full(6, 500.0)
+    win._update_controls(app_module.Snapshot(predicted=predicted, shadow_model="MuJoCo twin"))
+    assert "Following the prediction (MuJoCo twin)" in win.lag_status.text()
+    lagging = np.zeros(6, dtype=bool)
+    lagging[[FINGERS.index("index"), FINGERS.index("middle")]] = True
+    snap = app_module.Snapshot(
+        predicted=predicted, lagging=lagging, actual=np.full(6, 800.0), target=np.zeros(6)
+    )
+    win._update_controls(snap)
+    assert "Behind the prediction: Middle, Index" in win.lag_status.text()
+    win.bars.update_values(snap)
+    assert win.bars.grab().toImage().pixelColor(0, 0).isValid()  # paints ticks and outlines
+    win._update_plot(snap)
+    assert win.curve_predicted.getData()[1][-1] == 500
 
 
 def test_unplugged_hand_is_shown_and_reconnects(qapp, window):

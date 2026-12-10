@@ -114,6 +114,41 @@ thumb_rotate 25 / 56.
 
 ![Teleoperation replay: command, real hand, twin and constant-rate simulator](images/twin_teleop.png)
 
+## Predicted versus measured in the app
+
+During teleoperation the hand link sends every command it writes to the hand to a shadow
+hand as well (`inspire_teleop/shadow.py`), and compares the prediction with each angle
+reading. The shadow is the MuJoCo twin when the `sim` extra is installed and the fitted
+actuator model alone otherwise; *Simulated hand* without MuJoCo is shadowed by its own
+constant-rate model. It starts from the measured pose whenever teleoperation starts.
+
+An actuator is *behind the prediction* when it stays further from its target than the
+prediction does, `|measured − target| − |predicted − target| > 150` units, for at least
+0.3 s. The timer keeps running while that gap stays above 75 units, and the flag clears below
+75. The CSV log has `predicted_<actuator>` and `lagging_<actuator>` columns.
+
+The threshold was chosen by replaying the recordings in `data/` through the shadow and the
+detector, trying 60–150 units and 0.1–0.3 s:
+
+| Recording | MuJoCo twin | Actuator model alone |
+|---|---|---|
+| Teleoperation, 15 fps (10 s, no object) | 1 thumb_bend reading flagged, at 9.98 s | thumb_bend flagged for 21 readings around 7.5 s |
+| Teleoperation, 30 fps (10 s, no object) | nothing flagged | index and thumb_bend flagged for 12 readings in the fist with the thumb on the index, 6.6 s |
+| Closing on a deodorant bottle (speed 300) | all four fingers flagged, from 1.32 s after the closing command until the opening command | same |
+
+Lower thresholds or shorter times flag free motion more often: with the twin, 60 units for
+0.1 s flags 1.4–1.5 s of each teleoperation recording. The fingers rest on the bottle 273–318
+units short of the closed pose the twin predicts, so the margin to the threshold is large.
+The bottle recording does not contain the thumb_rotate command, so only the four fingers are
+scored on it. Not covered by these recordings: teleoperation below speed 1000, objects held
+during teleoperation, and gentle grip. Gentle grip holds a finger's target at the angle where
+the force limit was reached, and the shadow receives that held target; with a simulated
+object under the index (constant-rate simulator and MuJoCo twin) the finger stops, the
+prediction follows it and nothing is flagged. This has not been tried on the physical hand.
+
+`tests/test_shadow.py` replays the same recordings, so a change to the twin or the detector
+that breaks these results fails the tests.
+
 ## Where the twin differs from the hand
 
 - **Thumb against fingers.** In the 30 fps recording at 6.0–6.9 s the hand made a fist with

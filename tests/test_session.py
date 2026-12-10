@@ -8,7 +8,7 @@ import pytest
 from conftest import wait_until
 from test_retarget import synthetic_hand
 
-from inspire_teleop.driver import InspireHand, ModbusError
+from inspire_teleop.driver import InspireHand, ModbusError, ModbusRTU
 from inspire_teleop.retarget import Calibration
 from inspire_teleop.session import CALIBRATION_SAMPLES, TeleopSession, pick_hand
 from inspire_teleop.tracking import HandObservation
@@ -152,6 +152,74 @@ def test_simulated_hand_runs_the_twin_when_mujoco_is_installed(session):
     assert wait_until(lambda: session.snapshot().connected and not session.snapshot().twin)
 
 
+def test_shadow_flags_a_finger_blocked_by_an_object(session):
+    session.connect(None, mock=True)
+    assert np.isnan(session.snapshot().predicted).all(), "no prediction before teleoperation"
+    index = 3
+    session.hand.bus.ser.objects[index] = 600.0
+    session.set_teleop(True)
+    session.link.submit(np.array([1000, 1000, 1000, 0, 1000, 1000]), time.monotonic())
+    assert wait_until(lambda: session.snapshot().lagging[index], timeout=5)
+    snap = session.snapshot()
+    assert snap.lagging.sum() == 1 and snap.shadow_model == "constant-rate model"
+    assert snap.predicted[index] < 100 and snap.actual[index] == 600
+    session.set_teleop(False)
+    assert wait_until(lambda: np.isnan(session.snapshot().predicted).all())
+    assert not session.snapshot().lagging.any()
+
+
+def test_a_finger_stopped_by_gentle_grip_is_not_behind_the_prediction(session):
+    session.connect(None, mock=True)
+    session.grip.enabled, session.grip.grams = True, 300
+    index = 3
+    session.hand.bus.ser.objects[index] = 600.0
+    session.set_teleop(True)
+    flagged = False
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end:
+        session.link.submit(np.array([1000, 1000, 1000, 0, 1000, 1000]), time.monotonic())
+        flagged |= bool(session.snapshot().lagging[index])
+        time.sleep(0.02)
+    snap = session.snapshot()
+    assert snap.held[index] and snap.predicted[index] == pytest.approx(600, abs=5)
+    assert not flagged
+
+
+def test_real_hand_is_shadowed_by_the_fitted_model(session, monkeypatch):
+    from inspire_teleop.sim_serial import FakeInspireSerial
+
+    opened = InspireHand(ModbusRTU(FakeInspireSerial()))
+    monkeypatch.setattr(InspireHand, "open", lambda *args: opened)
+    session.connect("/dev/ttyUSB0")
+    session.set_teleop(True)
+    assert wait_until(lambda: session.snapshot().shadow_model == "motor model")
+
+
+def test_link_without_a_shadow_predicts_nothing():
+    from inspire_teleop.link import HandLink
+    from inspire_teleop.sim_serial import FakeInspireSerial
+
+    link = HandLink(InspireHand(ModbusRTU(FakeInspireSerial())))
+    link.start()
+    link.submit(np.full(6, 500.0), time.monotonic())
+    assert wait_until(lambda: link.actual[0] < 900)
+    link.stop()
+    assert np.isnan(link.predicted).all() and not link.lag.lagging.any()
+
+
+def test_shadow_uses_the_speed_setting(session):
+    session.connect(None, mock=True)
+    session.set_motion_limits(300, 500)
+    assert session.link.speed == 300
+    session.set_teleop(True)
+    session.link.submit(np.full(6, 0.0), time.monotonic())
+    assert wait_until(lambda: 0 < session.hand.get_angles()[0] < 900)
+    time.sleep(1.0)
+    snap = session.snapshot()
+    assert np.abs(snap.predicted - snap.actual).max() < 60
+    assert not snap.lagging.any()
+
+
 def test_teleop_requires_a_connected_hand(session):
     session.set_teleop(True)
     assert not session.teleop_on
@@ -185,6 +253,55 @@ def test_logging_writes_csv(session, tmp_path):
     session.set_logging(None)
     rows = list(csv.DictReader(log.open()))
     assert "target_index" in rows[0] and "force_thumb_rotate" in rows[0]
+    assert rows[-1]["predicted_index"] != "nan" and rows[-1]["lagging_index"] == "0"
+
+
+def test_every_teleoperation_session_gets_its_own_log(session, tmp_path):
+    folder = tmp_path / "logs"
+    session.set_auto_log(folder)
+    session.set_teleop(True)
+    assert not folder.exists(), "no hand: teleoperation does not start, nothing is logged"
+    session.connect(None, mock=True)
+    session.set_teleop(True)
+    session.link.submit(np.full(6, 500.0), time.monotonic())
+    first = session.log_path
+    assert first is not None and first.parent == folder
+    assert wait_until(lambda: len(first.read_text().splitlines()) > 3)
+    session.set_teleop(True)  # already running: same file
+    assert session.log_path == first
+    session.set_teleop(False)
+    assert session.log_path is None and session.link.recorder is None
+    session.set_teleop(True)
+    second = session.log_path
+    assert second is not None and second != first, "a new file, even within the same second"
+    session.set_auto_log(None)
+    assert session.log_path is None and session.teleop_on
+    session.set_auto_log(folder)
+    third = session.log_path
+    assert third is not None and third not in (first, second)
+    session.disconnect()
+    assert session.log_path is None
+    assert len(list(folder.glob("teleop_*.csv"))) == 3
+
+
+def test_auto_log_ends_when_the_hand_is_unplugged(session, tmp_path):
+    session.set_auto_log(tmp_path)
+    session.connect(None, mock=True)
+    session.set_teleop(True)
+    assert session.log_path is not None
+    unplug(session)
+    assert wait_until(lambda: session.snapshot().connection_lost)
+    assert session.log_path is None
+
+
+def test_a_log_path_set_by_hand_is_kept(session, tmp_path):
+    manual = tmp_path / "run.csv"
+    session.set_logging(manual)
+    session.set_auto_log(tmp_path / "logs")
+    session.connect(None, mock=True)
+    session.set_teleop(True)
+    session.set_teleop(False)
+    assert session.log_path == manual and not (tmp_path / "logs").exists()
 
 
 def test_routine_blocks_teleop_until_done(session):

@@ -134,6 +134,20 @@ def test_cli_run_window_with_pause_open_and_record(still_camera, headless_cv2, t
     assert video.stat().st_size > 0
 
 
+def test_run_window_shows_the_prediction():
+    from inspire_teleop.session import Snapshot
+
+    frame = np.zeros((360, 480, 3), dtype=np.uint8)
+    assert teleop_module.lag_line(Snapshot()) == "prediction off"
+    predicted, lagging = np.full(6, 500.0), np.zeros(6, dtype=bool)
+    assert teleop_module.lag_line(Snapshot(predicted=predicted)) == "following prediction"
+    lagging[3] = True
+    snap = Snapshot(predicted=predicted, lagging=lagging)
+    assert teleop_module.lag_line(snap) == "BEHIND prediction: index"
+    plain = teleop_module.compose(frame, [], Snapshot())
+    assert (teleop_module.compose(frame, [], snap) != plain).any()
+
+
 def test_cli_run_command_with_mock_hand(still_camera, headless_cv2, tmp_path, capsys):
     from inspire_teleop.cli import main
 

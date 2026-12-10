@@ -21,8 +21,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from inspire_teleop.driver import FINGERS, NUM_DOF  # noqa: E402
 from inspire_teleop.latency import LatencyRecorder  # noqa: E402
-from inspire_teleop.sim_serial import FULL_STROKE_SECONDS  # noqa: E402
-from inspire_teleop.twin.motor import MotorModel, MotorParams, load_steps, run_steps  # noqa: E402
+from inspire_teleop.shadow import constant_rate_params  # noqa: E402
+from inspire_teleop.twin.motor import MotorModel, load_steps, run_steps  # noqa: E402
 from inspire_teleop.twin.mujoco_twin import DigitalTwin  # noqa: E402
 
 DATA = Path(__file__).resolve().parent.parent / "docs" / "data"
@@ -73,17 +73,7 @@ def replay_steps(out: Path) -> dict[str, float]:
 
 def old_sim(times: np.ndarray, t_cmd: np.ndarray, cmd: np.ndarray, start: np.ndarray):
     """The constant-rate model of `sim_serial` at speed 1000: no delay, 1250 units/s."""
-    rate = 1000 / FULL_STROKE_SECONDS
-    params = MotorParams(
-        dead_time=0.0,
-        accel_tau=1e-9,
-        stop_gain=1e9,
-        gain_close=rate / 1000,
-        v_max_close=rate,
-        gain_open=rate / 1000,
-        v_max_open=rate,
-    )
-    return replay_motor(MotorModel([params] * NUM_DOF, start), times, t_cmd, cmd)
+    return replay_motor(MotorModel(constant_rate_params(), start), times, t_cmd, cmd)
 
 
 def replay_motor(motor: MotorModel, times, t_cmd, cmd, dt=1e-3) -> np.ndarray:

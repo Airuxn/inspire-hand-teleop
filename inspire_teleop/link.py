@@ -12,6 +12,7 @@ import numpy as np
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError
 from .grasp import GraspDetector, GripLimiter
 from .latency import LatencyRecorder
+from .shadow import LagDetector, ShadowHand
 
 LOG_HEADER = (
     ["t", "capture_t", "write_ms"]
@@ -20,6 +21,8 @@ LOG_HEADER = (
     + [f"force_{f}" for f in FINGERS]
     + [f"contact_{f}" for f in FINGERS]
     + ["grasping"]
+    + [f"predicted_{f}" for f in FINGERS]
+    + [f"lagging_{f}" for f in FINGERS]
 )
 
 
@@ -31,6 +34,7 @@ class HandLink(threading.Thread):
         deadband: int = 4,
         read_every: int = 3,
         grip: GripLimiter | None = None,
+        shadow: ShadowHand | None = None,
     ):
         super().__init__(daemon=True)
         self.hand = hand
@@ -44,6 +48,10 @@ class HandLink(threading.Thread):
         self.forces = np.full(NUM_DOF, np.nan)
         self.grasp = GraspDetector()
         self.grip = grip or GripLimiter()
+        self.shadow = shadow
+        self.lag = LagDetector()
+        self.speed = 1000.0  # speed register value, for the shadow's prediction
+        self.predicted = np.full(NUM_DOF, np.nan)
         self.write_ms = float("nan")
         self.pipeline_ms = float("nan")
         self.errors = 0
@@ -89,6 +97,7 @@ class HandLink(threading.Thread):
             try:
                 sent_now = False
                 recorder = self.recorder
+                self._sync_shadow()
                 if target is not None:
                     target = self.grip.apply(target, self.actual, self.forces)
                 if self.enabled and target is not None and self._should_send(target):
@@ -99,6 +108,8 @@ class HandLink(threading.Thread):
                     self.pipeline_ms = (t1 - capture_t) * 1000
                     self._sent = target
                     sent_now = True
+                    if self.shadow is not None:
+                        self.shadow.command(t1, target, self.speed)
                     if recorder is not None:
                         recorder.add("command", t1, target)
                 # Gentle grip reacts to force, so it reads every cycle (write + 2 reads ~14 ms).
@@ -106,8 +117,10 @@ class HandLink(threading.Thread):
                 if slow_cycle or recorder is not None:
                     t0 = time.monotonic()
                     self.actual = np.array(self.hand.get_angles(), dtype=float)
+                    t_read = (t0 + time.monotonic()) / 2
                     if recorder is not None:
-                        recorder.add("actual", (t0 + time.monotonic()) / 2, self.actual)
+                        recorder.add("actual", t_read, self.actual)
+                    self._compare(t_read)
                 if slow_cycle:
                     self.forces = np.array(self.hand.get_forces(), dtype=float)
                     self.grasp.update(self.forces)
@@ -128,6 +141,26 @@ class HandLink(threading.Thread):
             else:
                 next_t = time.monotonic()
 
+    def _sync_shadow(self) -> None:
+        """The shadow only knows the commands sent while teleoperating; restart it from the
+        measured pose whenever teleoperation starts."""
+        shadow = self.shadow
+        if shadow is None:
+            return
+        if self.enabled and not shadow.active and not np.isnan(self.actual).any():
+            shadow.reset(time.monotonic(), self.actual)
+            self.lag.reset()
+        elif not self.enabled and shadow.active:
+            shadow.stop()
+            self.lag.reset()
+            self.predicted = np.full(NUM_DOF, np.nan)
+
+    def _compare(self, t: float) -> None:
+        if self.shadow is None or not self.shadow.active:
+            return
+        self.predicted = self.shadow.predict(t)
+        self.lag.update(t, self.actual, self.predicted, self.shadow.target)
+
     def _write_log(self, capture_t: float) -> None:
         with self._lock:
             if self._log is None:
@@ -140,6 +173,8 @@ class HandLink(threading.Thread):
                 + [f"{v:.0f}" for v in self.forces]
                 + [int(c) for c in self.grasp.contact]
                 + [int(self.grasp.grasping)]
+                + [f"{v:.0f}" for v in self.predicted]
+                + [int(v) for v in self.lag.lagging]
             )
 
     def _should_send(self, target: np.ndarray) -> bool:

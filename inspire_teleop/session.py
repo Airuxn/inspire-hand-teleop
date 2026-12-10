@@ -22,6 +22,7 @@ from .latency import LatencyRecorder
 from .link import HandLink
 from .pinch import PinchAssist, is_pinch, measure
 from .retarget import Calibration, features
+from .shadow import ShadowHand
 from .tracking import Camera, HandObservation, HandTracker, draw_hand
 
 REQUIRED_CALIBRATION_POSES = frozenset({"open", "closed"})
@@ -87,6 +88,9 @@ class Snapshot:
     contact: np.ndarray = field(default_factory=lambda: np.zeros(NUM_DOF, dtype=bool))
     grasping: bool = False
     held: np.ndarray = field(default_factory=lambda: np.zeros(NUM_DOF, dtype=bool))  # gentle grip
+    predicted: np.ndarray = field(default_factory=lambda: np.full(NUM_DOF, np.nan))
+    lagging: np.ndarray = field(default_factory=lambda: np.zeros(NUM_DOF, dtype=bool))
+    shadow_model: str = ""  # what predicts the angles: ShadowHand.TWIN, MOTOR or CONSTANT_RATE
     fps: float = 0.0
     write_ms: float = float("nan")
     pipeline_ms: float = float("nan")
@@ -144,6 +148,9 @@ class TeleopSession:
         self.teleop_on = False
         self.busy = ""
         self.log_path: Path | None = None
+        # a new CSV log in this folder for every teleoperation session; None = off
+        self.auto_log_dir: Path | None = None
+        self._auto_logging = False
 
         self._lock = threading.Lock()
         self._snapshot = Snapshot()
@@ -182,19 +189,23 @@ class TeleopSession:
         rate_hz: float = 60.0,
     ) -> int:
         """Open the hand (or a simulated one) and start streaming; returns the hand id."""
+        from .twin.serial import twin_available
+
         self.disconnect()
         twin = False
         if mock:
             from .sim_serial import FakeInspireSerial
-            from .twin.serial import TwinSerial, twin_available
+            from .twin.serial import TwinSerial
 
             twin = twin_available() if self.use_twin is None else self.use_twin
             serial = (TwinSerial if twin else FakeInspireSerial)(slave_id, latency=True)
             hand = InspireHand(ModbusRTU(serial, slave_id))
+            shadow = ShadowHand(use_twin=True) if twin else ShadowHand.constant_rate()
         else:
             if port is None:
                 raise ValueError("no serial port selected")
             hand = InspireHand.open(port, baudrate, slave_id)
+            shadow = ShadowHand(use_twin=twin_available())
         try:
             hand_id = hand.hand_id()
             hand.set_speeds(self.speed)
@@ -204,14 +215,16 @@ class TeleopSession:
             raise
         self.hand, self.mock, self.twin = hand, mock, twin
         self.grip.reset()
-        self.link = HandLink(hand, rate_hz=rate_hz, grip=self.grip)
+        self.link = HandLink(hand, rate_hz=rate_hz, grip=self.grip, shadow=shadow)
         self.link.enabled = False
+        self.link.speed = self.speed
         self.link.log_to(self.log_path)
         self.link.start()
         return hand_id
 
     def disconnect(self) -> None:
         self.teleop_on = False
+        self._end_auto_log()
         self.connection_lost = ""
         link, self.link = self.link, None
         hand, self.hand = self.hand, None
@@ -231,6 +244,7 @@ class TeleopSession:
         if link is None or not link.lost:
             return
         self.teleop_on = False
+        self._end_auto_log()
         self.link = None
         hand, self.hand = self.hand, None
         link.stop()
@@ -240,6 +254,8 @@ class TeleopSession:
 
     def set_motion_limits(self, speed: int, force: int) -> None:
         self.speed, self.force = speed, force
+        if self.link is not None:
+            self.link.speed = speed
         if self.hand is not None:
             self.hand.set_speeds(speed)
             self.hand.set_forces(force)
@@ -247,9 +263,39 @@ class TeleopSession:
     def set_teleop(self, on: bool) -> None:
         if on and (self.hand is None or self.busy):
             return
+        if on and not self.teleop_on:
+            self._start_auto_log()
         self.teleop_on = on
         if self.link is not None:
             self.link.enabled = on
+        if not on:
+            self._end_auto_log()
+
+    def set_auto_log(self, folder: Path | None) -> None:
+        """Log every teleoperation session to its own CSV in `folder` (None = stop)."""
+        self.auto_log_dir = folder
+        if folder is None:
+            self._end_auto_log()
+        elif self.teleop_on:
+            self._start_auto_log()
+
+    def _start_auto_log(self) -> None:
+        folder = self.auto_log_dir
+        if folder is None or self.log_path is not None:
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = f"teleop_{time.strftime('%Y%m%d_%H%M%S')}"
+        path, n = folder / f"{stem}.csv", 1
+        while path.exists():
+            n += 1
+            path = folder / f"{stem}_{n}.csv"
+        self.set_logging(path)
+        self._auto_logging = True
+
+    def _end_auto_log(self) -> None:
+        if self._auto_logging:
+            self._auto_logging = False
+            self.set_logging(None)
 
     def start_latency_benchmark(self) -> bool:
         """Record every stage of the teleop chain until `stop_latency_benchmark`."""
@@ -454,6 +500,8 @@ class TeleopSession:
             snap.actual, snap.forces = link.actual.copy(), link.forces.copy()
             snap.contact, snap.grasping = link.grasp.contact.copy(), link.grasp.grasping
             snap.held = ~np.isnan(self.grip.hold)
+            snap.predicted, snap.lagging = link.predicted.copy(), link.lag.lagging.copy()
+            snap.shadow_model = link.shadow.model if link.shadow is not None else ""
             snap.write_ms, snap.pipeline_ms = link.write_ms, link.pipeline_ms
             snap.bus_errors, snap.last_error = link.errors, link.last_error
         with self._lock:

@@ -39,22 +39,34 @@ def compose(frame: np.ndarray, lines: list[str], snap: Snapshot) -> np.ndarray:
     bar_w, gap = 34, 12
     top, bottom = 40 + 20 * len(lines), h - 30
     height = bottom - top
-    _put(panel, "closure  orange=target  green=measured", (10, top - 10), 0.38)
+    _put(panel, "closure  orange=target green=measured blue=pred.", (10, top - 10), 0.36)
     for i in range(NUM_DOF):
         x = 12 + i * (bar_w + gap)
-        cv2.rectangle(panel, (x, top), (x + bar_w, bottom), (70, 70, 70), 1)
+        outline = (70, 70, 230) if snap.lagging[i] else (70, 70, 70)
+        cv2.rectangle(panel, (x, top), (x + bar_w, bottom), outline, 2 if snap.lagging[i] else 1)
         if snap.target is not None:
             y = int(bottom - (1 - snap.target[i] / 1000) * height)
             cv2.rectangle(panel, (x + 2, y), (x + bar_w - 2, bottom), (0, 170, 255), -1)
         if not np.isnan(snap.actual[i]):
             y = int(bottom - (1 - snap.actual[i] / 1000) * height)
             cv2.line(panel, (x - 3, y), (x + bar_w + 3, y), (80, 255, 80), 2)
+        if not np.isnan(snap.predicted[i]):
+            y = int(bottom - (1 - snap.predicted[i] / 1000) * height)
+            cv2.line(panel, (x - 6, y), (x - 1, y), (255, 180, 90), 2)
+            cv2.line(panel, (x + bar_w + 1, y), (x + bar_w + 6, y), (255, 180, 90), 2)
         _put(panel, LABELS[i], (x - 2, bottom + 16), 0.33)
 
     if frame.shape[0] < h:
         pad = np.zeros((h - frame.shape[0], frame.shape[1], 3), dtype=np.uint8)
         frame = np.vstack([frame, pad])
     return np.hstack([frame, panel])
+
+
+def lag_line(snap: Snapshot) -> str:
+    if np.isnan(snap.predicted).all():
+        return "prediction off"
+    behind = [LABELS[i] for i in np.flatnonzero(snap.lagging)]
+    return f"BEHIND prediction: {', '.join(behind)}" if behind else "following prediction"
 
 
 def _wait_frame(session: TeleopSession, last: Snapshot | None) -> tuple[Snapshot, np.ndarray]:
@@ -90,6 +102,7 @@ def run_teleop(
                 f"bus errors {snap.bus_errors}",
                 "calibrated" if snap.calibrated else "NOT calibrated (run calibrate)",
                 f"pinch {snap.pinch_phase or 'off'}  gap {snap.pinch_gap:.2f}",
+                lag_line(snap),
             ]
             view = compose(frame, lines, snap)
             if record_path is not None:
