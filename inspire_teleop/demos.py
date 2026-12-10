@@ -8,6 +8,8 @@ Each episode is a folder with
   the last target sent to the hand (the action),
 - `meta.json`: task, outcome, frame rate, camera and the column names.
 
+Episodes go to `$XDG_DATA_HOME/inspire-hand-teleop/demos` (`~/.local/share/...`) unless
+another folder is chosen; the choice is kept in `settings.json` next to the calibration.
 `scripts/export_lerobot.py` converts episodes to a LeRobot dataset.
 """
 
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import shutil
 import threading
 import time
@@ -31,6 +34,7 @@ FPS = 30
 STATE_NAMES = [f"angle_{f}" for f in FINGERS] + [f"force_{f}" for f in FINGERS]
 ACTION_NAMES = [f"target_{f}" for f in FINGERS]
 FORMAT_VERSION = 1
+SETTINGS_FILE = "settings.json"
 
 # measured angles, forces and the last sent target, each with one value per actuator
 Sample = tuple[np.ndarray, np.ndarray, np.ndarray]
@@ -38,6 +42,32 @@ Sample = tuple[np.ndarray, np.ndarray, np.ndarray]
 
 class FrameSource(Protocol):
     def read(self, last_seq: int = 0, timeout: float = 1.0) -> tuple[np.ndarray, float, int]: ...
+
+
+def default_demo_dir() -> Path:
+    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(data) / "inspire-hand-teleop" / "demos"
+
+
+def load_demo_dir(config_dir: Path) -> Path:
+    """The demonstration folder chosen in the app, else the default."""
+    try:
+        return Path(json.loads((config_dir / SETTINGS_FILE).read_text())["demo_dir"])
+    except OSError, ValueError, KeyError, TypeError:
+        return default_demo_dir()
+
+
+def save_demo_dir(config_dir: Path, folder: Path) -> None:
+    path = config_dir / SETTINGS_FILE
+    try:
+        settings = json.loads(path.read_text())
+        if not isinstance(settings, dict):
+            settings = {}
+    except OSError, ValueError:
+        settings = {}
+    settings["demo_dir"] = str(folder)
+    config_dir.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2) + "\n")
 
 
 def new_episode_folder(root: Path) -> Path:

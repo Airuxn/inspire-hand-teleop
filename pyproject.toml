@@ -1,6 +1,6 @@
 [project]
 name = "inspire-hand-teleop"
-version = "0.11.0"
+version = "0.12.0"
 description = "Real-time webcam teleoperation of the Inspire RH56 dexterous hand."
 readme = "README.md"
 license = { text = "PolyForm-Noncommercial-1.0.0" }

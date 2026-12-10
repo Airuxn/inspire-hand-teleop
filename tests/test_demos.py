@@ -2,6 +2,7 @@ import csv
 import itertools
 import json
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -13,8 +14,11 @@ from inspire_teleop.demos import (
     ACTION_NAMES,
     STATE_NAMES,
     EpisodeRecorder,
+    default_demo_dir,
     list_episodes,
+    load_demo_dir,
     new_episode_folder,
+    save_demo_dir,
 )
 from inspire_teleop.session import TeleopSession
 
@@ -136,6 +140,31 @@ def test_list_episodes_skips_folders_without_metadata(tmp_path):
     assert list_episodes(tmp_path / "missing") == []
 
 
+def test_the_demo_folder_defaults_to_the_xdg_data_folder(tmp_path, monkeypatch, demo_root):
+    assert default_demo_dir() == demo_root
+    monkeypatch.delenv("XDG_DATA_HOME")
+    assert default_demo_dir() == Path.home() / ".local/share/inspire-hand-teleop/demos"
+
+
+def test_the_chosen_demo_folder_is_remembered(tmp_path, demo_root):
+    config = tmp_path / "config"
+    assert load_demo_dir(config) == demo_root
+    save_demo_dir(config, tmp_path / "data")
+    assert load_demo_dir(config) == tmp_path / "data"
+    settings = config / "settings.json"
+    settings.write_text('{"other": 1, "demo_dir": "/x"}')
+    save_demo_dir(config, tmp_path / "data2")
+    assert json.loads(settings.read_text()) == {"other": 1, "demo_dir": str(tmp_path / "data2")}
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"demo_dir": 3}', "{}"])
+def test_a_damaged_settings_file_falls_back_to_the_default(tmp_path, demo_root, content):
+    (tmp_path / "settings.json").write_text(content)
+    assert load_demo_dir(tmp_path) == demo_root
+    save_demo_dir(tmp_path, tmp_path / "data")
+    assert load_demo_dir(tmp_path) == tmp_path / "data"
+
+
 # session ---------------------------------------------------------------
 
 
@@ -158,7 +187,7 @@ def test_an_episode_needs_the_scene_camera_and_teleoperation(session):
     assert session.start_episode("grasp") is None, "teleoperation paused"
 
 
-def test_the_session_records_the_hand_while_teleoperating(session, tmp_path):
+def test_the_session_records_the_hand_while_teleoperating(session, demo_root):
     session.connect(None, mock=True)
     session.set_teleop(True)
     session.start_scene_camera(2)
@@ -166,7 +195,7 @@ def test_the_session_records_the_hand_while_teleoperating(session, tmp_path):
     assert session.snapshot().scene_on
     session.link.submit(np.full(6, 300.0), time.monotonic())
     folder = session.start_episode("  close the hand ")
-    assert folder is not None and folder.parent == tmp_path / "demos"
+    assert folder is not None and folder.parent == demo_root
     assert session.start_episode("again") is None, "one episode at a time"
     assert session.link.read_always
     assert wait_until(lambda: session.snapshot().episode_frames >= 10)
@@ -189,6 +218,19 @@ def test_a_scene_camera_without_new_frames_keeps_the_last_one(session, monkeypat
     assert wait_until(lambda: session.snapshot().scene_frame is not None)
     time.sleep(0.1)
     assert session.snapshot().scene_frame is not None
+
+
+def test_the_session_records_in_the_chosen_folder(session, tmp_path):
+    assert session.set_demo_dir(tmp_path / "chosen")
+    assert TeleopSession(tmp_path / "calib.json").demo_dir == tmp_path / "chosen"
+    session.connect(None, mock=True)
+    session.set_teleop(True)
+    session.start_scene_camera(2)
+    folder = session.start_episode("grasp")
+    assert folder is not None and folder.parent == tmp_path / "chosen"
+    assert not session.set_demo_dir(tmp_path / "other"), "not while recording"
+    assert session.demo_dir == tmp_path / "chosen"
+    session.stop_episode(None)
 
 
 def test_disconnecting_ends_the_episode_as_failed(session):

@@ -287,7 +287,7 @@ def test_connect_failure_is_reported(qapp, window, monkeypatch):
     assert "power supply" in log_text(win)
 
 
-def test_recording_a_demonstration(qapp, window, tmp_path):
+def test_recording_a_demonstration(qapp, window, demo_root):
     win = window
     win.connect_btn.click()
     assert pump(qapp, lambda: win.teleop_btn.isEnabled())
@@ -314,7 +314,7 @@ def test_recording_a_demonstration(qapp, window, tmp_path):
         assert not win.task_edit.isEnabled() and not win.record_btn.isEnabled()
         assert pump(qapp, lambda: win.session.snapshot().episode_frames >= 3)
         button.click()
-        assert f"as {outcome} in {tmp_path / 'demos'}" in log_text(win)
+        assert f"as {outcome} in {demo_root}" in log_text(win)
     assert "2 episodes saved (1 success, 1 failed)" in win.episodes_label.text()
 
     assert pump(qapp, lambda: win.record_btn.isEnabled())
@@ -322,7 +322,7 @@ def test_recording_a_demonstration(qapp, window, tmp_path):
     assert pump(qapp, lambda: win.discard_btn.isEnabled())
     win.discard_btn.click()
     assert "Discarded episode_" in log_text(win)
-    assert len(list((tmp_path / "demos").iterdir())) == 2
+    assert len(list(demo_root.iterdir())) == 2
 
     assert pump(qapp, lambda: win.record_btn.isEnabled())
     win.record_btn.click()
@@ -359,6 +359,34 @@ def test_recording_errors_are_logged(qapp, window):
     assert win.session.episode is not None
     win.session.episode.error = "disk full"
     assert pump(qapp, lambda: "Recording error: disk full" in log_text(win))
+
+
+def test_choosing_the_demonstration_folder(qapp, window, tmp_path, monkeypatch):
+    win = window
+    chosen = tmp_path / "my data"
+    chosen.mkdir()
+    dialog = app_module.QFileDialog
+    monkeypatch.setattr(dialog, "getExistingDirectory", lambda *a: "")
+    win.folder_btn.click()
+    assert "Demonstrations are saved" not in log_text(win)
+    monkeypatch.setattr(dialog, "getExistingDirectory", lambda *a: str(chosen))
+    win.folder_btn.click()
+    assert f"Demonstrations are saved in {chosen}" in log_text(win)
+    assert f"0 episodes saved (0 success, 0 failed) in {chosen}" in win.episodes_label.text()
+    assert win.session.demo_dir == chosen
+
+    win.connect_btn.click()
+    assert pump(qapp, lambda: win.teleop_btn.isEnabled())
+    win.teleop_btn.click()
+    win.scene_combo.addItem("2")
+    win.scene_combo.setCurrentText("2")
+    win.scene_btn.click()
+    win.task_edit.setText("grasp")
+    assert pump(qapp, lambda: win.record_btn.isEnabled())
+    win.record_btn.click()
+    assert pump(qapp, lambda: not win.folder_btn.isEnabled())
+    win._choose_demo_dir()
+    assert "Stop the episode before changing the folder." in log_text(win)
 
 
 def test_scene_camera_errors_are_logged(qapp, window, monkeypatch):

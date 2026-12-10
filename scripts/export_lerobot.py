@@ -22,14 +22,24 @@ import argparse
 import csv
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-DEMOS = Path.home() / ".config" / "inspire-hand-teleop" / "demos"
+SETTINGS = Path.home() / ".config" / "inspire-hand-teleop" / "settings.json"
 FPS_TOLERANCE = 0.1
+
+
+def demo_dir() -> Path:
+    """The folder chosen in the app (inspire_teleop.demos.load_demo_dir), else the default."""
+    try:
+        return Path(json.loads(SETTINGS.read_text())["demo_dir"])
+    except OSError, ValueError, KeyError, TypeError:
+        data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+        return Path(data) / "inspire-hand-teleop" / "demos"
 
 
 def load_episode(folder: Path) -> tuple[dict, list[tuple[np.ndarray, np.ndarray, np.ndarray]]]:
@@ -88,7 +98,8 @@ def select(demos: Path, include_failed: bool) -> list[Path]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--demos", type=Path, default=DEMOS, help=f"default {DEMOS}")
+    default = demo_dir()
+    parser.add_argument("--demos", type=Path, default=default, help=f"default {default}")
     parser.add_argument("--repo-id", default="local/inspire_rh56_demos")
     parser.add_argument(
         "--root", type=Path, help="output folder (default: LeRobot's cache for --repo-id)"

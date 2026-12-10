@@ -17,6 +17,13 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 
 
 @pytest.fixture(autouse=True)
+def demo_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keeps recorded demonstrations out of the real data folder."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    return tmp_path / "xdg" / "inspire-hand-teleop" / "demos"
+
+
+@pytest.fixture(autouse=True)
 def constant_rate_sim(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Simulated hands use the exact constant-rate model unless a test is marked `twin`."""
     if request.node.get_closest_marker("twin") is None:

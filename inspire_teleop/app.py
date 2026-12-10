@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -598,10 +599,16 @@ class MainWindow(QMainWindow):
         self.record_status = QLabel()
         self.record_status.setWordWrap(True)
         v.addWidget(self.record_status)
+        folder_row = QHBoxLayout()
         self.episodes_label = QLabel()
         self.episodes_label.setWordWrap(True)
         self.episodes_label.setStyleSheet(f"color:{MUTED}")
-        v.addWidget(self.episodes_label)
+        self.folder_btn = QPushButton("Folder…")
+        self.folder_btn.setToolTip("Choose where episodes are saved; the choice is remembered.")
+        self.folder_btn.clicked.connect(self._choose_demo_dir)
+        folder_row.addWidget(self.episodes_label, stretch=1)
+        folder_row.addWidget(self.folder_btn)
+        v.addLayout(folder_row)
         self._count_episodes()
         col.addWidget(box)
 
@@ -731,6 +738,18 @@ class MainWindow(QMainWindow):
             self.log(f"Saved {name} as {'success' if success else 'failed'} in {folder.parent}")
         elif name:
             self.log(f"Discarded {name}.")
+        self._count_episodes()
+
+    def _choose_demo_dir(self) -> None:
+        current = self.session.demo_dir
+        start = current if current.exists() else current.parent
+        chosen = QFileDialog.getExistingDirectory(self, "Save demonstrations in", str(start))
+        if not chosen:
+            return
+        if not self.session.set_demo_dir(Path(chosen)):
+            self.log("Stop the episode before changing the folder.")
+            return
+        self.log(f"Demonstrations are saved in {chosen}")
         self._count_episodes()
 
     def _count_episodes(self) -> None:
@@ -1072,6 +1091,7 @@ class MainWindow(QMainWindow):
         self.record_btn.setEnabled(snap.scene_on and snap.teleop_on and has_task and not recording)
         for b in (self.success_btn, self.failed_btn, self.discard_btn):
             b.setEnabled(recording)
+        self.folder_btn.setEnabled(not recording)
         if recording:
             text = (
                 f"{_dot('#e65046')} Recording {Path(snap.recording).name} · "

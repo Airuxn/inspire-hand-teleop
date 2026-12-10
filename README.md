@@ -134,7 +134,9 @@ The sidebar walks through six steps:
    object, not at you), start it, describe the task (for example *pick up the Red Bull
    can*) and press *Start episode* while teleoperating. Perform the task, then press *Save:
    success*, *Save: failed* or *Discard*. Each episode is a folder in
-   `~/.config/inspire-hand-teleop/demos/` (see [Demonstrations](#demonstrations)). If the
+   `~/.local/share/inspire-hand-teleop/demos/` (`$XDG_DATA_HOME` when set); *Folder…* picks
+   another one, for example on a disk that is backed up, and the app remembers it (see
+   [Demonstrations](#demonstrations)). If the
    hand disconnects or the scene camera stops, the episode is saved as failed with the
    reason in its metadata.
 
@@ -209,6 +211,7 @@ uv run scripts/export_lerobot.py                                   # successes o
 uv run scripts/export_lerobot.py --include-failed --root ~/datasets/rh56_cans
 ```
 
+The script reads episodes from the folder chosen in the app (`--demos` overrides it).
 Without `--root` the dataset goes to LeRobot's cache under the `--repo-id` (default
 `local/inspire_rh56_demos`). LeRobot timestamps frames as index / fps; the script warns when
 an episode's measured frame rate is more than 10 % off. In a round trip with the simulated

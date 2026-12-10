@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10
+
+### Added
+
+- A *Folder…* button in the app's Record demonstrations step picks where episodes are
+  saved. The choice is kept in `~/.config/inspire-hand-teleop/settings.json`, and
+  `scripts/export_lerobot.py` reads from that folder by default. The folder cannot change
+  while an episode records.
+
+### Changed
+
+- Demonstrations are saved in `~/.local/share/inspire-hand-teleop/demos/` by default (the
+  XDG data folder, `$XDG_DATA_HOME` when set) instead of next to the calibration in
+  `~/.config`. Episodes in the old folder are not moved automatically: move them to the new
+  folder, or pick the old one with *Folder…*.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added
@@ -321,7 +337,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.1...v0.9.2

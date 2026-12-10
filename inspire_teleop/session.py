@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .demos import EpisodeRecorder, new_episode_folder
+from .demos import EpisodeRecorder, load_demo_dir, new_episode_folder, save_demo_dir
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError, ModbusRTU
 from .filters import OneEuroFilter
 from .grasp import GripLimiter
@@ -146,7 +146,7 @@ class TeleopSession:
         self.camera: Camera | None = None
         self.scene_camera: Camera | None = None
         self.scene_camera_name = ""
-        self.demo_dir = calibration_path.parent / "demos"
+        self.demo_dir = load_demo_dir(calibration_path.parent)
         self.episode: EpisodeRecorder | None = None
         self.episode_ended = ""  # set when an episode is stopped by something other than the user
         self._scene_frame: np.ndarray | None = None
@@ -224,6 +224,14 @@ class TeleopSession:
         )
         self.episode.start()
         return folder
+
+    def set_demo_dir(self, folder: Path) -> bool:
+        """Record future episodes in `folder` and remember it; not while recording."""
+        if self.episode is not None:
+            return False
+        self.demo_dir = folder
+        save_demo_dir(self.calibration_path.parent, folder)
+        return True
 
     def stop_episode(self, success: bool | None, note: str = "") -> Path | None:
         """Keep the episode as a success or failure, or discard it (`success` None)."""
