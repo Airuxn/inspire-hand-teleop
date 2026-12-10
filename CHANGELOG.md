@@ -5,6 +5,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
+### Added
+
+- Demonstration recording in the app (step 6). A second camera films the robot hand and the
+  object; each episode stores that video (`scene.avi`, MJPG, 30 fps) with per frame the
+  measured angles and forces and the last targets sent to the hand (`frames.csv`), and the
+  task, outcome and camera (`meta.json`), in `~/.config/inspire-hand-teleop/demos/`.
+  Episodes are saved as success or failed, or discarded. A lost connection, a disconnect or
+  a stopped scene camera saves the running episode as failed with the reason. The operator
+  webcam is not saved. On the physical hand two episodes (16.5 s and 14.9 s) recorded at
+  30.0 fps with no frame interval above 38 ms, and the video and `frames.csv` held the same
+  number of frames.
+- `scripts/export_lerobot.py` converts the successful episodes (all with
+  `--include-failed`) to a LeRobot v3.0 dataset with `observation.images.scene`,
+  `observation.state` (6 angles + 6 forces) and `action` (6 targets). It runs in its own
+  Python 3.13 environment with `lerobot[dataset]==0.7.0`, declared in the script. Frames
+  before the first command sent to the hand have no action and are left out. Both physical
+  episodes exported and loaded back with `LeRobotDataset`; in a round trip with the
+  simulated hand the state and action came back exactly.
+
+### Changed
+
+- While an episode records, the hand link reads angles and forces every cycle instead of
+  every third one, so the state keeps up with the 30 fps camera.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added
@@ -295,7 +321,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.9.0...v0.9.1

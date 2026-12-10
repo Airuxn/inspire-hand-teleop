@@ -285,3 +285,88 @@ def test_connect_failure_is_reported(qapp, window, monkeypatch):
     monkeypatch.setattr(win.session, "connect", unpowered)
     win.connect_btn.click()
     assert "power supply" in log_text(win)
+
+
+def test_recording_a_demonstration(qapp, window, tmp_path):
+    win = window
+    win.connect_btn.click()
+    assert pump(qapp, lambda: win.teleop_btn.isEnabled())
+    assert "0 episodes saved" in win.episodes_label.text()
+
+    win.scene_combo.setCurrentText("0")
+    win.scene_btn.click()
+    assert "Camera 0 already tracks your hand" in log_text(win)
+    win.scene_combo.addItem("2")
+    win.scene_combo.setCurrentText("2")
+    win.scene_btn.click()
+    assert pump(qapp, lambda: win.scene_view.pixmap() is not None and not win.scene_view.text())
+    assert "Start teleoperation to record" in win.record_status.text()
+    win.teleop_btn.click()
+    assert pump(qapp, lambda: "Describe the task first" in win.record_status.text())
+    assert not win.record_btn.isEnabled()
+    win.task_edit.setText("pick up the can")
+    assert pump(qapp, lambda: win.record_btn.isEnabled())
+
+    for button, outcome in ((win.success_btn, "success"), (win.failed_btn, "failed")):
+        assert pump(qapp, lambda: win.record_btn.isEnabled())
+        win.record_btn.click()
+        assert pump(qapp, lambda: "frames" in win.record_status.text())
+        assert not win.task_edit.isEnabled() and not win.record_btn.isEnabled()
+        assert pump(qapp, lambda: win.session.snapshot().episode_frames >= 3)
+        button.click()
+        assert f"as {outcome} in {tmp_path / 'demos'}" in log_text(win)
+    assert "2 episodes saved (1 success, 1 failed)" in win.episodes_label.text()
+
+    assert pump(qapp, lambda: win.record_btn.isEnabled())
+    win.record_btn.click()
+    assert pump(qapp, lambda: win.discard_btn.isEnabled())
+    win.discard_btn.click()
+    assert "Discarded episode_" in log_text(win)
+    assert len(list((tmp_path / "demos").iterdir())) == 2
+
+    assert pump(qapp, lambda: win.record_btn.isEnabled())
+    win.record_btn.click()
+    assert pump(qapp, lambda: win.session.snapshot().episode_frames >= 1)
+    win.scene_btn.click()
+    assert "Scene camera stopped." in log_text(win)
+    assert pump(qapp, lambda: "saved as failed (scene camera stopped)" in log_text(win))
+    assert "3 episodes saved (1 success, 2 failed)" in win.episodes_label.text()
+    assert pump(qapp, lambda: win.scene_view.text() == "Scene camera off")
+
+
+def test_the_scene_camera_defaults_to_the_other_camera(qapp, still_camera, tmp_path, monkeypatch):
+    still_camera("victory")
+    monkeypatch.setattr(app_module, "list_serial_ports", lambda: [])
+    monkeypatch.setattr(app_module, "_cameras", lambda: [0, 4])
+    win = app_module.MainWindow(tmp_path / "calib.json", camera_index=0)
+    try:
+        assert win.scene_combo.currentText() == "4"
+    finally:
+        win.close()
+
+
+def test_recording_errors_are_logged(qapp, window):
+    win = window
+    win.connect_btn.click()
+    assert pump(qapp, lambda: win.teleop_btn.isEnabled())
+    win.teleop_btn.click()
+    win.scene_combo.addItem("2")
+    win.scene_combo.setCurrentText("2")
+    win.scene_btn.click()
+    win.task_edit.setText("grasp")
+    assert pump(qapp, lambda: win.record_btn.isEnabled())
+    win.record_btn.click()
+    assert win.session.episode is not None
+    win.session.episode.error = "disk full"
+    assert pump(qapp, lambda: "Recording error: disk full" in log_text(win))
+
+
+def test_scene_camera_errors_are_logged(qapp, window, monkeypatch):
+    def broken(index=0):
+        raise RuntimeError("cannot open camera 2")
+
+    monkeypatch.setattr(app_module.TeleopSession, "start_scene_camera", lambda self, i: broken())
+    window.scene_combo.addItem("2")
+    window.scene_combo.setCurrentText("2")
+    window.scene_btn.click()
+    assert "Scene camera error: cannot open camera 2" in log_text(window)

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from .calibration_flow import STEPS, CalibrationFlow
+from .demos import list_episodes
 from .driver import (
     FINGERS,
     NO_REPLY_HINT,
@@ -69,17 +71,18 @@ class Bridge(QObject):
 
 
 class VideoView(QLabel):
-    def __init__(self):
-        super().__init__("Camera off")
+    def __init__(self, placeholder: str = "Camera off", min_size: tuple[int, int] = (480, 360)):
+        super().__init__(placeholder)
+        self.placeholder = placeholder
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(480, 360)
+        self.setMinimumSize(*min_size)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet(f"background:#111; color:{MUTED}; font-size:16px; border-radius:6px;")
 
     def show_frame(self, frame: np.ndarray | None) -> None:
         if frame is None:
             self.setPixmap(QPixmap())
-            self.setText("Camera off")
+            self.setText(self.placeholder)
             return
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         h, w = rgb.shape[:2]
@@ -265,6 +268,9 @@ class MainWindow(QMainWindow):
 
         self._refresh_ports()
         self.camera_combo.setCurrentText(str(camera_index))
+        others = [i for i in _cameras() if i != camera_index]
+        if others:
+            self.scene_combo.setCurrentText(str(others[0]))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(33)
@@ -545,6 +551,60 @@ class MainWindow(QMainWindow):
         v.addWidget(self.log_check)
         col.addWidget(box)
 
+        # 6. demonstrations
+        box = QGroupBox("6  Record demonstrations")
+        v = QVBoxLayout(box)
+        hint = QLabel(
+            "Aim a second camera at the robot hand and the object. An episode saves that "
+            "camera with the measured angles, forces and the commands sent to the hand, for "
+            "imitation learning. The webcam that tracks you is not saved."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(hint)
+        grid = QGridLayout()
+        self.scene_combo = QComboBox()
+        self.scene_combo.addItems([str(i) for i in _cameras()])
+        self.scene_btn = QPushButton("Start scene camera")
+        self.scene_btn.clicked.connect(self._toggle_scene_camera)
+        grid.addWidget(QLabel("Scene camera"), 0, 0)
+        grid.addWidget(self.scene_combo, 0, 1)
+        grid.addWidget(self.scene_btn, 0, 2)
+        self.task_edit = QLineEdit()
+        self.task_edit.setPlaceholderText("e.g. pick up the Red Bull can")
+        self.task_edit.setToolTip("Describes the episode; a policy can be trained per task.")
+        grid.addWidget(QLabel("Task"), 1, 0)
+        grid.addWidget(self.task_edit, 1, 1, 1, 2)
+        v.addLayout(grid)
+        self.scene_view = VideoView("Scene camera off", (320, 240))
+        v.addWidget(self.scene_view)
+        self.record_btn = QPushButton("●  Start episode")
+        self.record_btn.setMinimumHeight(40)
+        self.record_btn.clicked.connect(self._start_episode)
+        v.addWidget(self.record_btn)
+        row = QHBoxLayout()
+        self.success_btn = QPushButton("Save: success")
+        self.failed_btn = QPushButton("Save: failed")
+        self.discard_btn = QPushButton("Discard")
+        self.success_btn.setToolTip("Exported for training by default.")
+        self.failed_btn.setToolTip("Kept with a label; the export skips it unless asked.")
+        self.discard_btn.setToolTip("Delete this episode.")
+        self.success_btn.clicked.connect(lambda: self._stop_episode(True))
+        self.failed_btn.clicked.connect(lambda: self._stop_episode(False))
+        self.discard_btn.clicked.connect(lambda: self._stop_episode(None))
+        for b in (self.success_btn, self.failed_btn, self.discard_btn):
+            row.addWidget(b)
+        v.addLayout(row)
+        self.record_status = QLabel()
+        self.record_status.setWordWrap(True)
+        v.addWidget(self.record_status)
+        self.episodes_label = QLabel()
+        self.episodes_label.setWordWrap(True)
+        self.episodes_label.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(self.episodes_label)
+        self._count_episodes()
+        col.addWidget(box)
+
         # status + log
         self.stats = QLabel()
         self.stats.setStyleSheet("font-family: monospace;")
@@ -642,6 +702,44 @@ class MainWindow(QMainWindow):
             self.log(f"Camera error: {exc}")
             return
         self.log(f"Camera {index} started.")
+
+    def _toggle_scene_camera(self) -> None:
+        if self.session.scene_camera is not None:
+            self.session.stop_scene_camera()
+            self.log("Scene camera stopped.")
+            return
+        index = int(self.scene_combo.currentText())
+        if self.session.camera is not None and index == int(self.camera_combo.currentText()):
+            self.log(f"Camera {index} already tracks your hand; pick the other camera.")
+            return
+        try:
+            self.session.start_scene_camera(index)
+        except RuntimeError as exc:
+            self.log(f"Scene camera error: {exc}")
+            return
+        self.log(f"Scene camera {index} started.")
+
+    def _start_episode(self) -> None:
+        folder = self.session.start_episode(self.task_edit.text())
+        if folder is not None:
+            self.log(f"Recording {folder.name}: {self.task_edit.text().strip()}")
+
+    def _stop_episode(self, success: bool | None) -> None:
+        name = Path(self.session.episode.folder).name if self.session.episode else ""
+        folder = self.session.stop_episode(success)
+        if folder is not None:
+            self.log(f"Saved {name} as {'success' if success else 'failed'} in {folder.parent}")
+        elif name:
+            self.log(f"Discarded {name}.")
+        self._count_episodes()
+
+    def _count_episodes(self) -> None:
+        episodes = list_episodes(self.session.demo_dir)
+        good = sum(1 for e in episodes if e["success"])
+        self.episodes_label.setText(
+            f"{len(episodes)} episodes saved ({good} success, {len(episodes) - good} failed) "
+            f"in {self.session.demo_dir}"
+        )
 
     def _hand_test(self) -> None:
         self.log("Hand test started. Keep the hand clear.")
@@ -834,6 +932,14 @@ class MainWindow(QMainWindow):
                 f"Lost the connection to the hand ({snap.connection_lost}). It holds its last "
                 "pose. Check the USB cable and the power supply, then connect again."
             )
+        if snap.scene_frame is not self._last_snapshot.scene_frame or not snap.scene_on:
+            self.scene_view.show_frame(snap.scene_frame if snap.scene_on else None)
+        if self.session.episode_ended:
+            self.log(f"Recording stopped: {self.session.episode_ended}")
+            self.session.episode_ended = ""
+            self._count_episodes()
+        if snap.recording_error and not self._last_snapshot.recording_error:
+            self.log(f"Recording error: {snap.recording_error}")
         was_logging = self._last_snapshot.logging_to
         if snap.logging_to != was_logging:
             if was_logging:
@@ -945,6 +1051,8 @@ class MainWindow(QMainWindow):
                 self.latency_btn.setText(f"Open and close your hand… {left:.0f} s")
         self.latency_btn.setEnabled(snap.teleop_on and not self._latency_end)
 
+        self._update_recording(snap)
+
         def fmt(v: float) -> str:
             return "   –" if np.isnan(v) else f"{v:5.1f}"
 
@@ -954,6 +1062,30 @@ class MainWindow(QMainWindow):
             f"bus errors      {snap.bus_errors}"
             + (f"\nlast error: {snap.last_error[:40]}" if snap.last_error else "")
         )
+
+    def _update_recording(self, snap: Snapshot) -> None:
+        recording = bool(snap.recording)
+        self.scene_btn.setText("Stop scene camera" if snap.scene_on else "Start scene camera")
+        self.scene_combo.setEnabled(not snap.scene_on)
+        self.task_edit.setEnabled(not recording)
+        has_task = bool(self.task_edit.text().strip())
+        self.record_btn.setEnabled(snap.scene_on and snap.teleop_on and has_task and not recording)
+        for b in (self.success_btn, self.failed_btn, self.discard_btn):
+            b.setEnabled(recording)
+        if recording:
+            text = (
+                f"{_dot('#e65046')} Recording {Path(snap.recording).name} · "
+                f"{snap.episode_seconds:.1f} s · {snap.episode_frames} frames"
+            )
+        elif not snap.scene_on:
+            text = f"{_dot(MUTED)} Start the scene camera"
+        elif not snap.teleop_on:
+            text = f"{_dot(MUTED)} Start teleoperation to record"
+        elif not has_task:
+            text = f"{_dot(MUTED)} Describe the task first"
+        else:
+            text = f"{_dot('#50dc64')} Ready to record"
+        self.record_status.setText(text)
 
     def closeEvent(self, event) -> None:
         self.timer.stop()

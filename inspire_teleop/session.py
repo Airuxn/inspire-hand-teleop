@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .demos import EpisodeRecorder, new_episode_folder
 from .driver import FINGERS, NUM_DOF, InspireHand, ModbusError, ModbusRTU
 from .filters import OneEuroFilter
 from .grasp import GripLimiter
@@ -102,6 +103,12 @@ class Snapshot:
     logging_to: str = ""
     pinch_phase: str = ""  # "" (off), "thumb" (placing thumb), "close" (index closing)
     pinch_gap: float = float("nan")  # thumb tip - index tip, in palm lengths
+    scene_frame: np.ndarray | None = None  # demonstration camera, BGR, not mirrored
+    scene_on: bool = False
+    recording: str = ""  # folder of the episode being recorded
+    episode_frames: int = 0
+    episode_seconds: float = 0.0
+    recording_error: str = ""
 
 
 def _close_quietly(hand: InspireHand) -> None:
@@ -137,6 +144,13 @@ class TeleopSession:
         self.speed, self.force = 1000, 500
 
         self.camera: Camera | None = None
+        self.scene_camera: Camera | None = None
+        self.scene_camera_name = ""
+        self.demo_dir = calibration_path.parent / "demos"
+        self.episode: EpisodeRecorder | None = None
+        self.episode_ended = ""  # set when an episode is stopped by something other than the user
+        self._scene_frame: np.ndarray | None = None
+        self._scene_seq = 0
         self.tracker: HandTracker | None = None
         self.hand: InspireHand | None = None
         self.link: HandLink | None = None
@@ -177,6 +191,51 @@ class TeleopSession:
         if camera is not None:
             camera.close()
         self.filter.reset()
+
+    def start_scene_camera(self, index: int) -> None:
+        """The camera that films the robot hand and the object for demonstrations."""
+        self.stop_scene_camera()
+        self.scene_camera = Camera(index)
+        self.scene_camera_name = f"camera {index}"
+
+    def stop_scene_camera(self) -> None:
+        self.stop_episode(False, "scene camera stopped")
+        camera, self.scene_camera = self.scene_camera, None
+        self._scene_frame, self._scene_seq = None, 0
+        if camera is not None:
+            camera.close()
+
+    # demonstrations -------------------------------------------------------
+
+    def start_episode(self, task: str) -> Path | None:
+        """Start recording an episode; needs the scene camera and running teleoperation."""
+        if self.episode is not None or self.scene_camera is None or not self.teleop_on:
+            return None
+        link = self.link
+        assert link is not None
+
+        def sample() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+            return link.actual.copy(), link.forces.copy(), link.sent
+
+        folder = new_episode_folder(self.demo_dir)
+        link.read_always = True
+        self.episode = EpisodeRecorder(
+            self.scene_camera, sample, folder, task.strip(), self.scene_camera_name
+        )
+        self.episode.start()
+        return folder
+
+    def stop_episode(self, success: bool | None, note: str = "") -> Path | None:
+        """Keep the episode as a success or failure, or discard it (`success` None)."""
+        episode, self.episode = self.episode, None
+        if episode is None:
+            return None
+        if self.link is not None:
+            self.link.read_always = False
+        folder = episode.finish(success, note)
+        if folder is not None and note:
+            self.episode_ended = f"{folder.name} saved as failed ({note})"
+        return folder
 
     # hand -----------------------------------------------------------------
 
@@ -223,6 +282,7 @@ class TeleopSession:
         return hand_id
 
     def disconnect(self) -> None:
+        self.stop_episode(False, "hand disconnected")
         self.teleop_on = False
         self._end_auto_log()
         self.connection_lost = ""
@@ -243,6 +303,7 @@ class TeleopSession:
         link = self.link
         if link is None or not link.lost:
             return
+        self.stop_episode(False, f"connection lost: {link.lost}")
         self.teleop_on = False
         self._end_auto_log()
         self.link = None
@@ -431,7 +492,7 @@ class TeleopSession:
             if camera is not None and tracker is not None:
                 try:
                     frame, capture_t, seq = camera.read(seq, timeout=0.5)
-                except TimeoutError, AttributeError:
+                except TimeoutError:
                     continue
                 frame = cv2.flip(frame, 1)
                 obs = pick_hand(tracker.detect(frame, capture_t), self.which_hand)
@@ -448,7 +509,17 @@ class TeleopSession:
             else:
                 fps = 0.0
                 time.sleep(0.03)
+            self._read_scene()
             self._publish(frame, obs, fps)
+
+    def _read_scene(self) -> None:
+        camera = self.scene_camera
+        if camera is None:
+            return
+        try:
+            self._scene_frame, _, self._scene_seq = camera.read(self._scene_seq, timeout=0)
+        except TimeoutError:
+            pass
 
     def _process(self, obs: HandObservation, capture_t: float, aspect: float = 4 / 3) -> None:
         feats = features(obs.world, obs.handedness)
@@ -495,7 +566,14 @@ class TeleopSession:
             logging_to=str(self.log_path) if self.log_path else "",
             pinch_phase=self.pinch.phase,
             pinch_gap=self._pinch_gap,
+            scene_frame=self._scene_frame,
+            scene_on=self.scene_camera is not None,
         )
+        episode = self.episode
+        if episode is not None:
+            snap.recording = str(episode.folder)
+            snap.episode_frames, snap.episode_seconds = episode.frames, episode.seconds
+            snap.recording_error = episode.error
         if link is not None:
             snap.actual, snap.forces = link.actual.copy(), link.forces.copy()
             snap.contact, snap.grasping = link.grasp.contact.copy(), link.grasp.grasping
@@ -512,5 +590,6 @@ class TeleopSession:
         self._worker.join(timeout=1.0)
         self.disconnect()
         self.stop_camera()
+        self.stop_scene_camera()
         if self.tracker is not None:
             self.tracker.close()

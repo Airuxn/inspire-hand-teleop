@@ -41,6 +41,7 @@ class HandLink(threading.Thread):
         self.period = 1.0 / rate_hz
         self.deadband = deadband
         self.read_every = read_every
+        self.read_always = False  # demonstrations record the state at the camera rate
         self.enabled = True
         self.recorder: LatencyRecorder | None = None
 
@@ -65,6 +66,12 @@ class HandLink(threading.Thread):
         self._stop_requested = threading.Event()
         self._log_file = None
         self._log = None
+
+    @property
+    def sent(self) -> np.ndarray:
+        """The last target written to the hand (NaN before the first write)."""
+        sent = self._sent
+        return np.full(NUM_DOF, np.nan) if sent is None else sent.copy()
 
     def submit(self, target: np.ndarray, capture_t: float) -> None:
         with self._lock:
@@ -113,7 +120,7 @@ class HandLink(threading.Thread):
                     if recorder is not None:
                         recorder.add("command", t1, target)
                 # Gentle grip reacts to force, so it reads every cycle (write + 2 reads ~14 ms).
-                slow_cycle = cycle % self.read_every == 0 or self.grip.enabled
+                slow_cycle = cycle % self.read_every == 0 or self.grip.enabled or self.read_always
                 if slow_cycle or recorder is not None:
                     t0 = time.monotonic()
                     self.actual = np.array(self.hand.get_angles(), dtype=float)

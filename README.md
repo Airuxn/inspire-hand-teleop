@@ -60,6 +60,10 @@ a dexterous humanoid hand — the same hand family used on the Unitree G1.
 - **Predicted versus measured**: during teleoperation a shadow twin gets the same commands as
   the hand. The bars show where each actuator should be by now, and the app names the fingers
   that stay behind, held up by an object or another finger.
+- **Demonstration recording** for imitation learning: a second camera films the robot hand,
+  and each episode stores that video with the measured angles, forces and the commands sent
+  to the hand, labelled success or failed. A script converts the episodes to a
+  [LeRobot](https://github.com/huggingface/lerobot) dataset.
 - **Simulated hand** that runs the real driver over an emulated serial port, so everything
   works without hardware and is covered by tests. With MuJoCo installed, its actuators are
   the digital twin.
@@ -97,7 +101,7 @@ details are in [docs/hardware.md](docs/hardware.md).
 uv run inspire-teleop app
 ```
 
-The sidebar walks through five steps:
+The sidebar walks through six steps:
 
 1. **Connect the hand.** The CH340 adapter is preselected; tick *Simulated hand* to try
    everything without hardware. With the `sim` extra installed, the simulated hand is the
@@ -126,6 +130,13 @@ The sidebar walks through five steps:
    for heavy objects), even when you make a full fist. Blue ticks next to each bar show where
    the twin predicts the actuator should be by now; when one stays behind that, its bar turns
    red and the status line names it ([predicted versus measured](#how-it-works)).
+6. **Record demonstrations.** Pick the second camera (aimed at the robot hand and the
+   object, not at you), start it, describe the task (for example *pick up the Red Bull
+   can*) and press *Start episode* while teleoperating. Perform the task, then press *Save:
+   success*, *Save: failed* or *Discard*. Each episode is a folder in
+   `~/.config/inspire-hand-teleop/demos/` (see [Demonstrations](#demonstrations)). If the
+   hand disconnects or the scene camera stops, the episode is saved as failed with the
+   reason in its metadata.
 
 ### Command line
 
@@ -171,6 +182,39 @@ fitted speeds and the thumb stops on closed fingers.
 
 `DigitalTwin` takes the same commands as the hand (angles 0–1000 and a speed) and reports
 angles in the same units. Model, fit and the sim-vs-real comparison: [docs/twin.md](docs/twin.md).
+
+### Demonstrations
+
+An episode folder `episode_<date>_<time>/` holds:
+
+- `scene.avi`: the scene camera at 30 fps, MJPG (every frame compressed on its own);
+- `frames.csv`: per video frame its capture time, the six measured angles and six forces
+  (the state) and the last six targets sent to the hand (the action), in the hand's units
+  (0 closed to 1000 open, forces in grams);
+- `meta.json`: task, success or failed, the reason when the app ended the episode, frame
+  count, duration, measured frame rate, camera and column names.
+
+While an episode records, the hand link reads angles and forces every cycle (60 Hz) instead
+of every third, so each camera frame gets a fresh state. The webcam that tracks your hand is
+not saved.
+
+`scripts/export_lerobot.py` converts the successful episodes to a LeRobot dataset (format
+v3.0) with the features `observation.images.scene` (video), `observation.state` (12 values)
+and `action` (6 values). LeRobot needs numpy below 2.3, which has no Python 3.14 build, so
+the script declares its own environment (Python 3.13, `lerobot[dataset]==0.7.0`) and `uv
+run` builds it on the first run (several GB, PyTorch included):
+
+```bash
+uv run scripts/export_lerobot.py                                   # successes only
+uv run scripts/export_lerobot.py --include-failed --root ~/datasets/rh56_cans
+```
+
+Without `--root` the dataset goes to LeRobot's cache under the `--repo-id` (default
+`local/inspire_rh56_demos`). LeRobot timestamps frames as index / fps; the script warns when
+an episode's measured frame rate is more than 10 % off. In a round trip with the simulated
+hand (3 episodes of 89 frames, one failed), the export held the two successful episodes and
+`LeRobotDataset` returned the recorded state and action exactly; the AV1-encoded images
+differed from the recorded frames by 0.5 % on average.
 
 ## How it works
 
@@ -265,6 +309,7 @@ inspire_teleop/
   filters.py     One Euro filter
   link.py        fixed-rate hand link thread with CSV logging
   shadow.py      predicted angles from the sent commands, fingers behind the prediction
+  demos.py       demonstration episodes: scene camera video, state and action per frame
   grasp.py       contact and grasp detection from the force sensors
   session.py     camera -> tracking -> retargeting -> hand pipeline
   calibration_flow.py  guided calibration steps of the app
@@ -276,7 +321,8 @@ inspire_teleop/
   assets/        app icon
   twin/          digital twin: fitted actuator model, MuJoCo model, DigitalTwin, the
                  emulated serial port on the twin and the app's 3D rendering
-scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison
+scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison,
+                 LeRobot export
 tests/           unit, vision and headless app tests (no hardware or webcam needed)
 docs/            hardware notes, digital twin, measured data and images
 ```
@@ -313,6 +359,10 @@ The tests need no hand and no webcam:
 - **Predicted versus measured**: the teleoperation and bottle recordings are replayed through
   the shadow twin and the lag detector (nothing flagged in free motion, all four fingers on
   the bottle); a simulated object under the index is flagged through the session and the app.
+- **Demonstrations**: video frames, state and action stay in step in `scene.avi` and
+  `frames.csv`; failed episodes keep their label, discarded ones are deleted; a lost
+  connection or stopped scene camera saves the episode as failed; the app records, saves and
+  discards episodes through its buttons.
 - **CLI and routines**: `ports`, `check`, `wiggle`, `step`, `force-zero`, `latency`, `run`,
   error messages and exit codes.
 
@@ -341,8 +391,9 @@ for dependency and GitHub Actions updates.
       responses (system identification) and a sim-vs-real comparison
       ([results](docs/twin.md))
 - [x] Predicted versus measured per finger during teleoperation, from a shadow twin
-- [ ] Record teleoperated demonstrations (camera + actions) and train imitation-learning /
-      VLA grasp policies
+- [x] Record teleoperated demonstrations (scene camera, state and action per frame) and
+      export them to a LeRobot dataset
+- [ ] Train imitation-learning / VLA grasp policies on the recorded demonstrations
 - [ ] RL grasping in simulation, transferred to the physical hand
 
 ---
