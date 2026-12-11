@@ -11,6 +11,7 @@ import collections
 import os
 import re
 import shutil
+import signal
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +31,34 @@ _LOSS = re.compile(r"\bstep:\S+ .*\bloss:([\d.]+)")
 def data_dir() -> Path:
     data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
     return Path(data) / "inspire-hand-teleop"
+
+
+def process_tree(pid: int) -> list[int]:
+    """`pid` and every process below it, from /proc (empty where there is none)."""
+    if pid <= 1:
+        return []
+    children: dict[int, list[int]] = collections.defaultdict(list)
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+        except OSError, IndexError:
+            continue
+        children[int(fields[1])].append(int(stat.parent.name))
+    tree, todo = [], [pid]
+    while todo:
+        tree.append(todo.pop())
+        todo.extend(children.get(tree[-1], []))
+    return tree
+
+
+def stop_tree(pid: int) -> None:
+    """Ask a job and everything it started to stop. `uv run` passes SIGTERM on to the script
+    but cannot pass SIGKILL, so killing only the outer process leaves the training running."""
+    for p in process_tree(pid):
+        try:
+            os.kill(p, signal.SIGTERM)
+        except OSError:
+            pass
 
 
 def find_uv() -> str | None:

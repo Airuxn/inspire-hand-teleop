@@ -36,9 +36,12 @@ GRAMS_PER_NM = 2200.0
 # the can's weight. A rigid weld pinned the can while the thumb rotated into it (12 mm overlap).
 HOLD_STIFFNESS = 300.0  # N/m
 HOLD_FORCE = 3.0  # N
-HOLD_TURN_STIFFNESS = 0.3  # N·m/rad
+# Critically damped about every axis at this rate. Scaling stiffness and damping by the largest
+# inertia alone made the spin about the can's own axis unstable at 2 ms (k_d·dt/I = 2.6).
+HOLD_TURN_RATE = 133.0  # rad/s, sqrt(0.3 N·m/rad / the largest inertia)
 HOLD_TORQUE = 0.05  # N·m
 BENDING = slice(0, 5)  # actuators whose force reading means contact (not thumb_rotate)
+PADS = ("little_pad", "ring_pad", "middle_pad", "index_pad", "thumb_pad")
 
 
 def build_model(model_file: Path = MODEL_FILE) -> Any:
@@ -65,6 +68,16 @@ def build_model(model_file: Path = MODEL_FILE) -> Any:
     spec.worldbody.add_camera(name="side", pos=[0.04, -0.45, 0.16], xyaxes=[1, 0, 0, 0, 0, 1])
     spec.worldbody.add_camera(name="palm", pos=[0.45, 0, 0.16], xyaxes=[0, 1, 0, 0, 0, 1])
     return spec.compile()
+
+
+def can_inertia(model: Any) -> np.ndarray:
+    """The can's inertia matrix in its body frame (the frame of the free joint's rotation)."""
+    mujoco: Any = importlib.import_module("mujoco")
+    body = model.body("can").id
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, model.body_iquat[body])
+    rot = rot.reshape(3, 3)
+    return rot @ np.diag(model.body_inertia[body]) @ rot.T
 
 
 def transmission(model: Any) -> np.ndarray:
@@ -110,11 +123,12 @@ class Handover:
         self._qpos = m.jnt_qposadr[m.actuator_trnid[self._act, 0]]
         self._closed = m.actuator_ctrlrange[self._act, 1]
         self._can_geom = m.geom("can").id
+        self._pads = np.array([m.geom(name).id for name in PADS])
         self._can_body = m.body("can").id
         self._can_q = m.jnt_qposadr[m.body("can").jntadr[0]]
         self._can_v = m.jnt_dofadr[m.body("can").jntadr[0]]
         self._can_mass = float(m.body_subtreemass[self._can_body])
-        self._can_inertia = float(m.body_inertia[self._can_body].max())
+        self._can_inertia = can_inertia(m)
         self._weights = transmission(m)
         self._jac = np.zeros((3, m.nv))
         self._f6 = np.zeros(6)
@@ -175,8 +189,7 @@ class Handover:
         quat = d.qpos[self._can_q + 3 : self._can_q + 7]
         turn = np.zeros(3)
         mujoco.mju_subQuat(turn, self.goal_quat, quat)  # body frame
-        kd_turn = 2 * np.sqrt(HOLD_TURN_STIFFNESS * inertia)
-        torque = HOLD_TURN_STIFFNESS * turn - kd_turn * vel[3:]
+        torque = inertia @ (HOLD_TURN_RATE**2 * turn - 2 * HOLD_TURN_RATE * vel[3:])
         norm = np.linalg.norm(torque)
         if norm > HOLD_TORQUE:
             torque *= HOLD_TORQUE / norm
@@ -235,6 +248,25 @@ class Handover:
         return self.data.qpos[self._can_q : self._can_q + 3].copy()
 
     @property
+    def can_axis(self) -> np.ndarray:
+        axis = self.data.geom_xmat[self._can_geom].reshape(3, 3)[:, 2]
+        return axis if axis[1] >= 0 else -axis  # the can is symmetric end to end
+
+    @property
+    def can_velocity(self) -> np.ndarray:
+        return self.data.qvel[self._can_v : self._can_v + 3].copy()
+
+    def pad_distances(self) -> np.ndarray:
+        """Distance from each finger pad (little … thumb) to the can's surface, metres."""
+        offset = self.data.geom_xpos[self._pads] - self.can_pos
+        axis = self.can_axis
+        along = offset @ axis
+        radial = np.linalg.norm(offset - np.outer(along, axis), axis=1)
+        outside_r = np.maximum(radial - CAN_RADIUS, 0.0)
+        outside_a = np.maximum(np.abs(along) - CAN_LENGTH / 2, 0.0)
+        return np.hypot(outside_r, outside_a)
+
+    @property
     def drop(self) -> float:
         """How far the can has moved since the holder let go, in metres (0 before)."""
         if self.released_at is None:
@@ -267,54 +299,139 @@ def _mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 @dataclass
 class TaskConfig:
-    """Ranges sampled per episode. Positions in metres, angles in degrees, times in seconds."""
+    """Ranges sampled per episode. Positions in metres, angles in degrees, times in seconds.
+
+    Not every sample can be grasped by this hand; `feasible` tells which seeds can, and
+    training draws from those.
+    """
 
     seconds: float = 3.0
     control_hz: float = 30.0
     speed: int = 1000  # the app's teleoperation speed
-    # Below z 176 mm the straight thumb's sweep crosses the can, so the thumb must rotate in
-    # before the can is pressed into the palm; here all five bending actuators reach it.
-    x: tuple[float, float] = (0.034, 0.042)
-    y: tuple[float, float] = (-0.035, -0.005)
-    z: tuple[float, float] = (0.166, 0.178)
-    tilt: float = 10.0  # about x (one end higher) and about z (one end further out)
-    # the can comes from the front, a little from above and from either side
-    approach_x: tuple[float, float] = (0.06, 0.10)
-    approach_y: tuple[float, float] = (-0.03, 0.03)
-    approach_z: tuple[float, float] = (0.0, 0.04)
+    x: tuple[float, float] = (0.030, 0.050)
+    y: tuple[float, float] = (-0.045, 0.005)
+    z: tuple[float, float] = (0.160, 0.196)
+    # degrees about x (positive: the index end higher) and about z (one end further out)
+    tilt_x: tuple[float, float] = (-15.0, 15.0)
+    tilt_z: tuple[float, float] = (-20.0, 20.0)
+    # where the can comes from, relative to where it ends up
+    approach_x: tuple[float, float] = (0.05, 0.12)
+    approach_y: tuple[float, float] = (-0.05, 0.05)
+    approach_z: tuple[float, float] = (-0.02, 0.06)
     arrive: tuple[float, float] = (0.3, 0.6)
     release: tuple[float, float] = (1.2, 1.8)
     stall_scale: tuple[float, float] = (0.7, 1.3)
     grams_scale: tuple[float, float] = (0.7, 1.3)
     friction: tuple[float, float] = (0.5, 1.0)  # can against rubber, not measured
     drop_limit: float = 0.03
-    # a held can counts only in a grasp like the demonstrations': all four fingers and a bent
-    # thumb above the app's contact threshold (grasp.py). A straight thumb also reads force
-    # when the can presses on it, hence the angle limit (the demonstrations stop near 640).
+    # a held can counts only in a grasp like the demonstrations': all four fingers and the
+    # thumb, bent and rotated in (demonstrations: 638 and 36), above the app's contact
+    # threshold (grasp.py). A straight thumb also reads force when the can presses on it.
     grasp_g: float = 150.0
     grasp_fingers: int = 4
     thumb_bent: float = 900.0
-    # per step from arrival, per grasp part in contact (four fingers, bent thumb); without it
-    # the full grasp is never found and the policy settles on one finger
-    contact_reward: float = 0.1
-    drop_penalty: float = 50.0  # more than a hard grip costs over an episode
+    thumb_in: float = 400.0
+    # dense terms, so the policy is not left to find a full grasp by chance
+    reach_reward: float = 0.2  # per step, scaled by how close the five pads are to the can
+    reach_scale: float = 0.02  # metres; a pad this far away earns about a quarter
+    # per step once the can has arrived, times the share of the seven grasp parts met (four
+    # fingers; thumb force, bent, rotated in). With 0.1 per contact the policy settled on a
+    # straight thumb under the can as a shelf, with nothing closed.
+    grasp_reward: float = 0.6
+    drop_penalty: float = 50.0
     force_penalty: float = 0.2  # per step, per 1000 g summed over the bending actuators
     smooth_penalty: float = 0.5  # per step, sum of squared target changes / 1000
+
+
+@dataclass(frozen=True)
+class Episode:
+    """One sampled handover: where the can ends up, how it comes, and the randomised physics."""
+
+    pos: np.ndarray
+    quat: np.ndarray
+    approach: np.ndarray
+    stall_scale: float
+    grams_scale: float
+    friction: float
+    arrive: float
+    release: float
+
+
+def sample_episode(config: TaskConfig, rng: np.random.Generator) -> Episode:
+    c, r = config, rng
+    pos = np.array([r.uniform(*c.x), r.uniform(*c.y), r.uniform(*c.z)])
+    quat = _mul(
+        _quat((1, 0, 0), r.uniform(*c.tilt_x)),
+        _quat((0, 0, 1), r.uniform(*c.tilt_z)),
+    )
+    approach = np.array(
+        [r.uniform(*c.approach_x), r.uniform(*c.approach_y), r.uniform(*c.approach_z)]
+    )
+    stall_scale, grams_scale, friction = (
+        r.uniform(*c.stall_scale),
+        r.uniform(*c.grams_scale),
+        r.uniform(*c.friction),
+    )
+    return Episode(
+        pos,
+        quat,
+        approach,
+        stall_scale,
+        grams_scale,
+        friction,
+        r.uniform(*c.arrive),
+        r.uniform(*c.release),
+    )
+
+
+# (thumb rotate while the can comes, closing speed): grips tried to decide whether a sampled
+# handover can be grasped at all. Thumb fully in 0.2 s after arrival, then everything closes.
+FEASIBILITY_GRIPS = ((500, 1000), (300, 1000), (700, 1000), (500, 300), (1000, 1000), (300, 300))
+
+
+def scripted_targets(task: HandoverTask, pre_rotate: float) -> list[float]:
+    s = task.sim
+    if s.time < s.arrive:
+        return [1000.0] * 5 + [pre_rotate]
+    if s.time < s.arrive + 0.2:
+        return [1000.0] * 5 + [36.0]
+    return [0.0] * 5 + [36.0]
+
+
+def feasible(task: HandoverTask, seed: int) -> bool:
+    """Whether one of `FEASIBILITY_GRIPS` holds the can of episode `seed` (uses the arrival
+    time, which the policy does not see)."""
+    speed = task.config.speed
+    try:
+        for pre_rotate, task.config.speed in FEASIBILITY_GRIPS:
+            task.reset(seed=seed)
+            done, info = False, {}
+            while not done:
+                action = np.asarray(scripted_targets(task, pre_rotate)) / 500.0 - 1.0
+                _, _, terminated, truncated, info = task.step(action)
+                done = terminated or truncated
+            if info["success"]:
+                return True
+        return False
+    finally:
+        task.config.speed = speed
 
 
 class HandoverTask:
     """Episode: the can is handed over, the holder lets go, the hand must keep it gently.
 
-    Observation (18): angles / 1000, forces / 1000 g, previous targets / 1000; the same
-    readings the physical hand gives. Action (6): targets in [-1, 1], mapped to 0..1000.
-    Reward per step: +1 while the released can stays within `drop_limit` in a grasp (thumb
-    bend below `thumb_bent` and `grasp_fingers` fingers above `grasp_g`), minus
-    `force_penalty` per 1000 g of bending-actuator force and `smooth_penalty` times the
-    squared target change, plus `contact_reward` per grasp part in contact once the can has
-    arrived. A dropped can costs `drop_penalty` and ends the episode.
+    Observation (34): angles / 1000, forces / 1000 g, previous targets / 1000 (what the
+    physical hand reports), then what the simulation knows about the can: its position
+    relative to the palm (dm), its axis, its velocity (m/s), each pad's distance to it
+    (/ 5 cm), whether the holder has let go, and the time / `seconds`. Action (6): targets in
+    [-1, 1], mapped to 0..1000. Reward per step: `reach_reward` × the pads' mean closeness,
+    `grasp_reward` × the share of grasp parts met after arrival, +1 while the released can
+    stays within `drop_limit` in a grasp, minus `force_penalty` per 1000 g and
+    `smooth_penalty` × the squared target change; a drop costs `drop_penalty` and ends the
+    episode.
     """
 
-    OBS_SIZE = 3 * NUM_DOF
+    OBS_SIZE = 3 * NUM_DOF + 3 + 3 + 3 + 5 + 2
     ACTION_SIZE = NUM_DOF
 
     def __init__(self, config: TaskConfig | None = None, seed: int | None = None) -> None:
@@ -323,29 +440,34 @@ class HandoverTask:
         self.rng = np.random.default_rng(seed)
         self._targets = np.full(NUM_DOF, 1000.0)
         self._release_t = np.inf
+        self._palm = self.sim.model.body("palm").id
 
     def reset(self, seed: int | None = None) -> tuple[np.ndarray, dict]:
         if seed is not None:
             self.rng = np.random.default_rng(seed)
-        c, r = self.config, self.rng
-        pos = [r.uniform(*c.x), r.uniform(*c.y), r.uniform(*c.z)]
-        quat = _mul(
-            _quat((1, 0, 0), r.uniform(-c.tilt, c.tilt)),
-            _quat((0, 0, 1), r.uniform(-c.tilt, c.tilt)),
-        )
-        approach = [r.uniform(*c.approach_x), r.uniform(*c.approach_y), r.uniform(*c.approach_z)]
-        self.sim.stall_nm[:] = STALL_NM * r.uniform(*c.stall_scale)
-        self.sim.grams_per_nm = GRAMS_PER_NM * r.uniform(*c.grams_scale)
-        self.sim.model.geom_friction[self.sim._can_geom, 0] = r.uniform(*c.friction)
-        self.sim.reset(pos, quat, approach=approach, arrive=r.uniform(*c.arrive))
-        self._release_t = r.uniform(*c.release)
+        e = sample_episode(self.config, self.rng)
+        self.sim.stall_nm[:] = STALL_NM * e.stall_scale
+        self.sim.grams_per_nm = GRAMS_PER_NM * e.grams_scale
+        self.sim.model.geom_friction[self.sim._can_geom, 0] = e.friction
+        self.sim.reset(e.pos, e.quat, approach=e.approach, arrive=e.arrive)
+        self._release_t = e.release
         self._targets = np.full(NUM_DOF, 1000.0)
         self.peak = 0.0
-        return self._obs(), {"can_pos": np.array(pos), "release_at": self._release_t}
+        return self._obs(), {"can_pos": e.pos, "release_at": e.release}
 
     def _obs(self) -> np.ndarray:
         s = self.sim
-        return np.concatenate([s.angles, s.forces, self._targets]).astype(np.float32) / 1000.0
+        hand = np.concatenate([s.angles, s.forces, self._targets]) / 1000.0
+        can = np.concatenate(
+            [
+                (s.can_pos - s.data.xpos[self._palm]) * 10.0,
+                s.can_axis,
+                s.can_velocity,
+                s.pad_distances() / 0.05,
+                [float(s.released_at is not None), s.time / self.config.seconds],
+            ]
+        )
+        return np.concatenate([hand, can]).astype(np.float32)
 
     def step(self, action: npt.ArrayLike) -> tuple[np.ndarray, float, bool, bool, dict]:
         c, s = self.config, self.sim
@@ -359,14 +481,17 @@ class HandoverTask:
         grip = float(np.clip(forces[BENDING], 0, None).sum())
         self.peak = max(self.peak, grip)
         touching = forces > c.grasp_g
-        thumb = bool(touching[4]) and s.angles[4] < c.thumb_bent
+        thumb = bool(touching[4]) and s.angles[4] < c.thumb_bent and s.angles[5] < c.thumb_in
         grasp = thumb and int(touching[:4].sum()) >= c.grasp_fingers
         dropped = s.drop > c.drop_limit
-        reward = -c.force_penalty * grip / 1000.0
+        closeness = float(np.mean(1.0 - np.tanh(s.pad_distances() / c.reach_scale)))
+        reward = c.reach_reward * closeness
+        parts = [*touching[:4], touching[4], s.angles[4] < c.thumb_bent, s.angles[5] < c.thumb_in]
+        if s.time >= s.arrive:
+            reward += c.grasp_reward * float(np.mean(parts))
+        reward -= c.force_penalty * grip / 1000.0
         reward -= c.smooth_penalty * float((((self._targets - previous) / 1000.0) ** 2).sum())
         held = s.released_at is not None and not dropped and grasp
-        if s.time >= s.arrive and not dropped:
-            reward += c.contact_reward * (int(touching[:4].sum()) + int(thumb))
         if dropped:
             reward -= c.drop_penalty
         elif held:

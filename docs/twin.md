@@ -194,7 +194,7 @@ Three changes to the twin make the grasp work:
 |---|---|---|
 | `FORCE_SET` 500 | 404, 382, 400, 481, 667, 298 | 116, 838, 498, 64, 1383, 550 |
 | `FORCE_SET` 200 | 435, 375, 554, 646, 750, 21 | 20, 493, −6, −16, 145, 95 |
-| twin, stall 0.4 N·m, can at (40, −15, 166) mm | 440, 432, 438, 446, 591, 465 | 750, 710, 612, 547, 869, 787 |
+| twin, stall 0.4 N·m, can at (40, −15, 166) mm | 439, 432, 439, 447, 598, 465 | 745, 714, 633, 591, 947, 806 |
 
 The stall torque and placement were searched to match the stop angles of the 500 recording
 (RMSE 82 units with the final contact settings); the gram scale (2200 g per N·m) is the ratio
@@ -206,39 +206,115 @@ poses. In the 100 demonstrations (teleoperation, `FORCE_SET` 500) the fingers cl
 to 270–370, also in the first ten grasps, before the can was dented.
 
 **Placement.** The straight thumb spans z 96–176 mm; rotating in, it sweeps the space in
-front of the palm, so a can centred below 176 mm is always in its way. With the order of the
-demonstrations (thumb rotates in first, then everything closes) and the can at x 36,
-y −30, z 168–174 mm, all five bending actuators read force (342–1391 g) and the can stays
-after release.
+front of the palm, so a can centred below 176 mm is always in its way. Rotating in against the
+can pushes it 20–30 mm along its axis towards the little finger. A finger that has stopped at
+the force limit does not follow: in the `FORCE_SET` 200 recording the index stopped at 646
+with 205 g, its force fell to −16 g and it stayed at 646 for 7 s until the hand opened. In the
+twin those grasps lose contact and the can drops when the holder lets go (a softer holder or
+one that lets go over 0.3 s changed nothing in 200 episodes each).
 
-**Task.** `HandoverTask` samples per episode the placement (x 34–42, y −35 to −5,
-z 166–178 mm, tilted up to 10° two ways), the approach (60–100 mm in front, up to 30 mm to
-either side and 40 mm above), when the can arrives (0.3–0.6 s) and is released (1.2–1.8 s),
-the stall torque and gram scale (±30 %) and the can's friction (0.5–1.0, not measured). The
-policy sees what the hand reports, angles and forces, plus its last targets, and sets the six
-targets at 30 Hz. A grasp needs all four fingers and the bent thumb (below 900) above 150 g,
-as in the demonstrations. In the twin, index and middle alone keep the can pressed against
-the palm in 30 of 30 episodes; that is not compared with the real hand, and it does not count
-as a grasp. Reward per step: +1 while the released can stays within 30 mm in a grasp, +0.1 per
-grasp part in contact once the can has arrived, −0.2 per 1000 g of bending-actuator force,
-−0.5 × the squared target change (per 1000), −50 for a drop.
+With the thumb half in (rotate 500) while the can comes, then fully in and everything closed,
+the outcome depends mostly on height and on the tilt about x (24 episodes per cell, held):
+
+| Can height | Little end 10° up | 5° up | Level | Index end 5° up | 10° up |
+|---|---|---|---|---|---|
+| 168 mm | 1 | 2 | 13 | 20 | 24 |
+| 172 mm | 3 | 10 | 19 | 22 | 24 |
+| 176 mm | 12 | 16 | 23 | 24 | 24 |
+| 180 mm | 4 | 19 | 24 | 24 | 24 |
+| 184 mm | 9 | 23 | 24 | 23 | 24 |
+
+So the thumb gets under the can best at 176–186 mm, tilted −5° to +10° about x.
+
+**Task.** `HandoverTask` samples per episode a wider range than that: the placement (x 30–50,
+y −45 to 5, z 160–196 mm, tilted ±15° about x and ±20° about z), the approach (50–120 mm in
+front, up to 50 mm to either side, 20 mm below to 60 mm above), when the can arrives
+(0.3–0.6 s) and is released (1.2–1.8 s), the stall torque and gram scale (±30 %) and the can's
+friction (0.5–1.0, not measured). Not every sample can be grasped by this hand, so only those
+that one of six scripted grips holds are used (`feasible`: thumb at 300, 500, 700 or 1000 while
+the can comes, fully in 0.2 s after it arrives, then everything closes at speed 1000 or 300);
+on the CPU twin that is 2963 of 4000 training and 93 of 130 evaluation handovers.
+
+The policy sees 34 values at 30 Hz: what the hand reports (angles, forces, its last targets),
+and what the simulation knows about the can (its position relative to the palm, axis and
+velocity, each finger pad's distance to it, whether it has been released, the time). A grasp
+needs all four fingers and the thumb above 150 g, the thumb bent (below 900) and rotated in
+(below 400; demonstrations 36). In the twin, index and middle alone keep the can pressed against
+the palm in 30 of 30 episodes; that does not count as a grasp. Reward per step: 0.2 × how close
+the pads are to the can, 0.6 × the share of the seven grasp parts met once the can has arrived,
++1 while the released can stays within 30 mm in a grasp, −0.2 per 1000 g of bending-actuator
+force, −0.5 × the squared target change (per 1000), −50 for a drop.
 
 ```bash
-uv run scripts/train_handover.py --steps 2000000   # PPO, 16 simulations on the CPU, ~24 min
+uv run scripts/train_handover.py --steps 5000000   # PPO (Stable-Baselines3), 16 CPU simulations
 ```
 
-PPO starts with a narrower action noise (standard deviation 0.37 instead of 1); with 1 the
-policy held the can with noise and failed without it (100 % against 26 %). Every checkpoint is
-evaluated without noise into `progress.json`. Without the contact term the policy found no full
-grasp in 1.6 million steps and closed only the middle finger.
+On the CPU (850 steps/s) PPO did not learn the full grasp: after 5 million steps it held the
+can in 0 of 93 evaluation handovers (the scripted grip with the first of the six settings: 67 %).
+Earlier, narrower versions of the task reached 52–78 %, the 78 % by holding the can with a
+straight thumb under it, which the thumb rules now exclude.
 
-| 100 episodes without noise, 2 million steps | Held | Dropped | No grasp |
-|---|---|---|---|
-| PPO policy | 52 | 10 | 38 |
-| Scripted grip (thumb in, then close everything) | 58 | 20 | 22 |
+## Training on the GPU
 
-The policy closes all four fingers (429–448) and bends the thumb (697, demonstrations 638), but
-leaves the thumb rotation at 627, where the demonstrations reach 36.
+`inspire_teleop/twin/batch.py` runs the same handover in thousands of worlds at once with
+MuJoCo Warp on the graphics card: the same model, and the motor model, holder, stall latch and
+contact force readings rewritten in torch. Measured on an RTX 4070 Laptop (8 GB):
+
+- **Timestep.** MuJoCo Warp at 2048 worlds, fingers closed on the can: 1650 control steps/s at
+  1 ms, 3440 at 2 ms, 6230 at 4 ms. On the CPU twin, 2 ms changes the can-close stop angles by at
+  most 1 unit and the scripted grip holds 270 of 400 feasible handovers (1 ms: 273); 4 ms moves
+  the stop angles by up to 150 units. The GPU twin uses 2 ms.
+- **Noslip** stays on: without it the scripted grip holds 35 of 400 instead of 270.
+- **Holder.** Its turning spring was scaled by the can's largest inertia; about the can's own
+  axis (5 times less inertia) that is unstable at 2 ms (k_d·dt/I = 2.6) and the can spun in the
+  holder. The spring and damping now follow the inertia about each axis (`HOLD_TURN_RATE`), on
+  the CPU twin as well.
+- **Same results.** Can axis and pad distances agree to 0.01 mm. Closing on the can gives the
+  same stop angles as the CPU twin at 2 ms and forces within 1 %. The scripted grip holds 284 of
+  400 feasible handovers on the GPU and 270 on the CPU; 40 handovers differ, against 12 between
+  two GPU runs (float32 and atomic sums make the GPU runs not bit-identical).
+
+`inspire_teleop/twin/batch_task.py` is the training task on top of it. The policy sees the same
+34 values as `HandoverTask`, so a policy trained on the GPU is evaluated on the CPU twin too.
+What the trainer adds:
+
+- **Target grasp per handover.** A GPU pass of the six scripted grips decides which handovers
+  can be held (3143 of 4000 for training, 103 of 130 for evaluation) and records the finger
+  angles of the grip that held each one. After arrival the policy earns 0.4 × how close each
+  bending actuator is to that angle, counted only while it presses on the can; how and when it
+  gets there is its own choice.
+- **Force penalty above 1000 g per actuator only.** On the whole grip it cost the scripted grip
+  48 per episode against 34 for holding the can, and the policy stopped its fingers at the can
+  without force. Episode return of fixed behaviours with the final reward (256 handovers):
+  open hand −50, fingers at the target angles without pressing −18, squeezing with the thumb out
+  −28, everything closed at once −27, the scripted grip 86.
+- **Asymmetric critic.** The value function also sees the arrival and release times, the
+  randomised physics, the target grasp, the holder's target and the can's spin; the policy does
+  not.
+- **Normalisation.** Running mean and variance of both observations, rewards divided by the
+  running standard deviation of the return.
+- **Curriculum.** For the first 30 % of training the holder lets go gradually (its pull after
+  release goes from full to none) and the drop penalty grows from 0 to its full value. With the
+  holder's full pull an open hand drops the can in 0 of 256 handovers, without it in 256.
+
+```bash
+uv run inspire_teleop/learning/train_grasp.py --steps 100000000  # 2048 worlds, ~13 h on the RTX 4070 Laptop
+uv run inspire_teleop/learning/train_grasp.py --evaluate <run>/policy.pt
+uv run inspire_teleop/learning/train_grasp.py --watch <run>/policy.pt     # MuJoCo viewer
+```
+
+The app's step 9 (*Train in simulation · reinforcement learning*) runs the same training with
+the computer kept awake, shows each test result as it comes in, and plays a finished run in the
+viewer. Runs are written to `~/.local/share/inspire-hand-teleop/rl/grasp_<time>/`.
+
+PPO is written in the script (clipped objective, GAE, adaptive step size on the KL divergence).
+A 5-million-step run (28 iterations, 2100–3500 steps/s) went from 4 % held on the 103
+evaluation handovers at 1.6 million steps to 19 % at the end (drops from 89 % to 43 %), still
+rising when it stopped; the same policy on
+the CPU twin holds 18 % and drops 40 %. A long run has not been done yet.
+
+A system suspend while the GPU is in use ended in a GPU fault that needed a reboot (NVIDIA Xid
+31, twice); start long runs with `systemd-inhibit --what=sleep:idle:handle-lid-switch`.
 
 ## Reproducing
 

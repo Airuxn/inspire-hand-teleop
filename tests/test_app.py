@@ -649,6 +649,136 @@ def test_a_crashing_policy_shows_its_output(qapp, window, demo_root, monkeypatch
     assert pump(qapp, lambda: "Ready to run" in win.policy_status.text())
 
 
+def test_imitation_and_reinforcement_learning_are_labelled(window):
+    titles = [box.title() for box in window.findChildren(QtWidgets.QGroupBox)]
+    for title in ("6  Record", "7  Train from demonstrations", "8  Run a policy"):
+        assert any(t.startswith(title) and t.endswith("imitation learning") for t in titles)
+    assert "9  Train in simulation · reinforcement learning" in titles
+    texts = [label.text() for label in window.findChildren(QtWidgets.QLabel)]
+    assert any("Imitation learning (steps 6–8)" in t and "copy you" in t for t in texts)
+    assert any("Reinforcement learning (step 9)" in t and "trial and error" in t for t in texts)
+
+
+def fake_rl(monkeypatch, code: str, watch: str = "") -> None:
+    import sys
+
+    monkeypatch.setattr(app_module, "find_uv", lambda: "uv")
+    monkeypatch.setattr(app_module, "train_command", lambda uv, steps: [sys.executable, "-c", code])
+    monkeypatch.setattr(app_module, "watch_command", lambda uv, p: [sys.executable, "-c", watch])
+
+
+RL_OK = """
+import json, os, pathlib, time
+run = pathlib.Path(os.environ["XDG_DATA_HOME"]) / "inspire-hand-teleop/rl/grasp_20261211_2300"
+run.mkdir(parents=True)
+print(f"run {run}; 40 training and 13 evaluation handovers", flush=True)
+time.sleep(0.3)
+print("train: 31 of 40 handovers can be held", flush=True)
+time.sleep(0.3)
+rows = []
+for i, ok in ((1, None), (2, 0.08), (3, 0.23)):
+    line = f"it {i}/3 steps {i * 0.1:.1f}M 2,500/s support 0.00 train ok 0.01 drop 0.50"
+    row = {"iteration": i, "steps": i * 100000}
+    if ok is not None:
+        line += f" | eval ok {ok:.2f} drop 0.40 rot 400"
+        row["eval"] = {"success_rate": ok, "episodes": 13}
+        (run / "policy.pt").write_bytes(b"")
+    rows.append(row)
+    (run / "progress.json").write_text(json.dumps(rows))
+    print(line, flush=True)
+    time.sleep(0.2)
+(run / "evaluation.json").write_text(json.dumps({"cpu": {"success_rate": 0.2}}))
+"""
+
+
+def test_training_in_simulation(qapp, window, monkeypatch):
+    win = window
+    assert pump(qapp, lambda: "Ready to train in simulation" in win.rl_status.text())
+    assert "No result yet" in win.rl_result.text() and not win.rl_watch_btn.isEnabled()
+    fake_rl(monkeypatch, RL_OK, "print('handover 4000: held'); print('handover 4001: dropped')")
+    win.rl_steps.setValue(3)
+    win.rl_btn.click()
+    assert "Reinforcement learning in the twin: 3,000,000 steps." in log_text(win)
+    assert not win.rl_btn.isEnabled() and win.rl_stop_btn.isEnabled()
+    assert "Finding which handovers" in win.rl_status.text()
+    assert pump(qapp, lambda: "31 of 40 handovers can be held" in win.rl_status.text())
+    assert pump(qapp, lambda: "Round 3/3 · 0.3M steps" in win.rl_status.text())
+    assert "last test 23% held" in win.rl_status.text()
+    assert pump(qapp, lambda: "Training in simulation finished." in log_text(win))
+    assert "Simulation test at 0.2M steps: 8% held." in log_text(win)
+    assert win.rl_curve.getData()[1].tolist() == [8, 23]
+    assert win.rl_run_combo.currentText() == "grasp_20261211_2300 (0.3M steps, 23% held)"
+    assert "Best test: 23% of 13 new handovers held (latest 23%)" in win.rl_result.text()
+    assert "on the CPU twin 20%" in win.rl_result.text()
+    win._find_rl_runs()
+    assert win.rl_run_combo.currentText().startswith("grasp_20261211_2300"), "the choice is kept"
+
+    assert pump(qapp, lambda: win.rl_watch_btn.isEnabled())
+    win.rl_watch_btn.click()
+    assert "in the MuJoCo viewer" in log_text(win)
+    assert pump(qapp, lambda: "handover 4001: dropped" in log_text(win))
+    assert pump(qapp, lambda: win.rl_watch_proc is None)
+    win._watch_rl()
+    assert pump(qapp, lambda: win.rl_watch_proc is None)
+    assert "The viewer stopped" not in log_text(win)
+
+
+def test_training_in_simulation_can_be_stopped(qapp, window, monkeypatch):
+    win = window
+    fake_rl(monkeypatch, "import time; print('working', flush=True); time.sleep(30)")
+    win.rl_btn.click()
+    win._start_rl()  # already running: ignored
+    assert pump(qapp, lambda: win.rl_tail)
+    win.rl_stop_btn.click()
+    assert pump(qapp, lambda: "Training in simulation stopped" in log_text(win))
+    assert pump(qapp, lambda: win.rl_btn.isEnabled())
+    win.rl_btn.click()
+    assert pump(qapp, lambda: win.rl_tail)
+    win.close()
+    assert win.rl_proc is None
+
+
+def test_a_failed_training_in_simulation_shows_its_output(qapp, window, monkeypatch):
+    win = window
+    fake_rl(
+        monkeypatch, "import sys; print('no CUDA device'); sys.exit(1)", "import sys; sys.exit(3)"
+    )
+    win.rl_btn.click()
+    assert pump(qapp, lambda: "Training in simulation failed (exit code 1)" in log_text(win))
+    assert "  no CUDA device" in log_text(win)
+
+    run = app_module.RLRun(app_module.Path("grasp_x"), latest=0.1, best=0.1)
+    win.rl_run_combo.addItem(run.label, run)
+    win.rl_run_combo.setCurrentIndex(win.rl_run_combo.count() - 1)
+    assert "Best test: 10%" in win.rl_result.text()
+    assert pump(qapp, lambda: win.rl_watch_btn.isEnabled())
+    win.rl_watch_btn.click()
+    assert pump(qapp, lambda: "The viewer stopped (exit code 3)" in log_text(win))
+    untested = app_module.RLRun(app_module.Path("grasp_y"))
+    win.rl_run_combo.addItem(untested.label, untested)
+    win.rl_run_combo.setCurrentIndex(win.rl_run_combo.count() - 1)
+    assert "Not tested yet" in win.rl_result.text()
+
+
+def test_training_in_simulation_without_uv_or_start(qapp, window, monkeypatch):
+    win = window
+    win._rl_output()
+    win._watch_output()
+    win._watch_rl()  # no run
+    monkeypatch.setattr(app_module, "find_uv", lambda: None)
+    win.rl_btn.click()
+    assert "Training in simulation needs uv" in log_text(win)
+    run = app_module.RLRun(app_module.Path("grasp_x"))
+    win.rl_run_combo.addItem(run.label, run)
+    win._watch_rl()
+    assert "Watching needs uv" in log_text(win)
+    monkeypatch.setattr(app_module, "find_uv", lambda: "uv")
+    monkeypatch.setattr(app_module, "train_command", lambda uv, steps: ["/nonexistent/uv"])
+    win.rl_btn.click()
+    assert pump(qapp, lambda: "Could not start the training in simulation" in log_text(win))
+    assert pump(qapp, lambda: win.rl_btn.isEnabled())
+
+
 def test_a_policy_that_cannot_run_says_why(qapp, window, demo_root, monkeypatch):
     win = window
     win._toggle_policy()  # no policy yet

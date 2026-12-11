@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -9,6 +11,8 @@ from inspire_teleop.twin.handover import (  # noqa: E402
     HandoverTask,
     TaskConfig,
     build_model,
+    feasible,
+    scripted_targets,
     transmission,
 )
 
@@ -112,20 +116,54 @@ def to_action(targets):
     return np.asarray(targets, float) / 500 - 1
 
 
-def scripted_grip(task):
-    s = task.sim
-    if s.time < s.arrive:
-        return to_action([1000] * 6)
-    if s.time < s.arrive + 0.25:
-        return to_action([1000] * 5 + [36])
-    return to_action(GRIP)
+# the narrower handovers of docs/twin.md, where the scripted grip holds 188 of 200
+EASY = TaskConfig(
+    x=(0.034, 0.042),
+    y=(-0.035, -0.005),
+    z=(0.176, 0.186),
+    tilt_x=(-5.0, 10.0),
+    tilt_z=(-10.0, 10.0),
+    approach_x=(0.06, 0.10),
+    approach_y=(-0.03, 0.03),
+    approach_z=(0.0, 0.04),
+)
+
+
+def scripted_grip(task, rotate_in=36):
+    targets = scripted_targets(task, 500.0)
+    if task.sim.time >= task.sim.arrive:
+        targets[5] = rotate_in
+    return to_action(targets)
+
+
+def test_scripted_grip_holds_with_the_thumb_in_like_the_demonstrations():
+    task = HandoverTask(EASY)
+    held = 0
+    for seed in range(10):
+        _, info, terminated = run(task, scripted_grip, seed=seed)
+        held += info["success"]
+        assert not terminated
+    assert held >= 8  # 188 of 200 over more seeds
+    assert task.sim.angles[5] < 100  # demonstrations: 36
+
+
+def test_a_thumb_left_out_does_not_count_as_a_grasp():
+    _, info, _ = run(HandoverTask(EASY), lambda t: scripted_grip(t, rotate_in=700), seed=1)
+    assert not info["success"]
+
+
+def test_feasibility_accepts_a_holdable_handover_and_rejects_an_unreachable_one():
+    assert feasible(HandoverTask(EASY), seed=1)
+    far = TaskConfig(x=(0.09, 0.09), z=(0.12, 0.12))  # in front of the fingertips
+    assert not feasible(HandoverTask(far), seed=1)
 
 
 def test_task_ranks_gentle_hold_over_hard_hold_over_drop():
-    task = HandoverTask()
+    task = HandoverTask(EASY)
     hard, info, terminated = run(task, scripted_grip, seed=1)
     assert info["success"] and not terminated
-    gentle, info, _ = run(HandoverTask(TaskConfig(force_penalty=0.05)), scripted_grip, seed=1)
+    gentle, info, _ = run(HandoverTask(dataclasses.replace(EASY, force_penalty=0.05)),
+                          scripted_grip, seed=1)  # fmt: skip
     assert gentle > hard
     dropped, info, terminated = run(task, lambda t: to_action([1000] * 6), seed=1)
     assert not info["success"] and terminated
@@ -137,14 +175,15 @@ def test_two_fingers_on_top_do_not_count_as_a_grasp():
         closing = task.sim.time >= task.sim.arrive
         return to_action([1000, 1000, 0, 0, 1000, 1000] if closing else [1000] * 6)
 
-    total, info, _ = run(HandoverTask(), two_fingers, seed=1)
+    total, info, _ = run(HandoverTask(EASY), two_fingers, seed=1)
     assert not info["success"] and not info["grasp"]
-    assert total < 0
+    full, _, _ = run(HandoverTask(EASY), scripted_grip, seed=1)
+    assert total < full
 
 
 def test_task_penalises_force_and_is_reproducible():
-    gentle = HandoverTask(TaskConfig(force_penalty=0.0))
-    harsh = HandoverTask(TaskConfig(force_penalty=1.0))
+    gentle = HandoverTask(dataclasses.replace(EASY, force_penalty=0.0))
+    harsh = HandoverTask(dataclasses.replace(EASY, force_penalty=1.0))
     a, info_a, _ = run(gentle, scripted_grip, seed=3)
     b, info_b, _ = run(harsh, scripted_grip, seed=3)
     assert info_a["peak_g"] == pytest.approx(info_b["peak_g"])
@@ -153,10 +192,28 @@ def test_task_penalises_force_and_is_reproducible():
     assert again == pytest.approx(a)
 
 
-def test_observation_holds_angles_forces_and_last_targets():
+def test_closing_on_the_can_brings_the_pads_to_it():
+    h = Handover()
+    h.reset(MEASURED)
+    open_hand = h.pad_distances()
+    h.command(GRIP, 1000)
+    h.step(1.5)
+    assert open_hand.min() > 0.03
+    assert h.pad_distances()[:4].max() < 0.012
+
+
+def test_observation_layout():
     task = HandoverTask()
     task.reset(seed=0)
     obs, *_ = task.step(to_action([500] * 6))
-    assert obs[12:] == pytest.approx([0.5] * 6)
-    assert obs[:6] == pytest.approx(task.sim.angles / 1000, abs=1e-6)
-    assert obs[6:12] == pytest.approx(task.sim.forces / 1000, abs=1e-6)
+    s = task.sim
+    assert obs.shape == (HandoverTask.OBS_SIZE,) == (34,)
+    assert obs[:6] == pytest.approx(s.angles / 1000, abs=1e-6)
+    assert obs[6:12] == pytest.approx(s.forces / 1000, abs=1e-6)
+    assert obs[12:18] == pytest.approx([0.5] * 6)
+    palm = s.data.xpos[s.model.body("palm").id]
+    assert obs[18:21] == pytest.approx((s.can_pos - palm) * 10, abs=1e-5)
+    assert obs[21:24] == pytest.approx(s.can_axis, abs=1e-6)
+    assert obs[27:32] == pytest.approx(s.pad_distances() / 0.05, abs=1e-5)
+    assert obs[32] == 0.0  # not released yet
+    assert obs[33] == pytest.approx(s.time / task.config.seconds, abs=1e-6)

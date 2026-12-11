@@ -5,17 +5,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-11
+
+Reinforcement learning of the can grasp is work in progress: the GPU training below is in
+place, a long run has not been done, and the roadmap item stays open.
+
 ### Added
 
 - A can handover in the MuJoCo twin (`inspire_teleop/twin/handover.py`): an empty 250 ml can
   brought in by a compliant holder that lets go, contact-based force readings, fingers that
-  stall at the force limit, and a reinforcement-learning task with randomised placement,
-  approach, timing, stall torque, force scale and friction. A grasp counts only with all four
-  fingers and a bent thumb on the can.
+  stall at the force limit, and a reinforcement-learning task. The can comes in a wide range
+  of positions, tilts and approaches, with randomised timing, stall torque, force scale and
+  friction; only handovers that one of six scripted grips can hold are used. The policy sees
+  the hand's readings and where the can is relative to the palm. A grasp counts only with all
+  four fingers and the thumb on the can, the thumb bent and rotated in.
 - `scripts/train_handover.py` trains a PPO policy on that task on the CPU, evaluates every
   checkpoint without action noise, and plays a policy in the MuJoCo viewer (`--watch`) or
-  writes a GIF or MP4 (`--video`). Work in progress: after 2 million steps the policy holds the
-  can in 52 of 100 episodes, the scripted grip in 58.
+  writes a GIF or MP4 (`--video`). On the CPU it did not learn the full grasp in 5 million
+  steps.
+- GPU training (`inspire_teleop/learning/train_grasp.py`, `inspire_teleop/twin/batch.py`,
+  `batch_task.py`):
+  the handover in 2048 parallel worlds with MuJoCo Warp, at 2100–3500 control steps per
+  second on an RTX 4070 Laptop (the CPU: 850). Each handover has a target grasp, the finger
+  angles in which a scripted grip held it; the critic also sees what the hand cannot (arrival
+  and release times, randomised physics, the target grasp); observations and rewards are
+  normalised; the holder lets go gradually early in training. In a 5-million-step run the
+  policy went from 4% to 19% held on 103 held-out handovers, 18% on the CPU twin.
+- `tests/test_batch.py` checks the GPU twin against the CPU twin (skipped without a CUDA
+  device).
+- App step 9, *Train in simulation · reinforcement learning*: trains the can handover on the
+  GPU with the computer kept awake (`systemd-inhibit`), shows the progress and every test
+  result as a curve, lists earlier runs with their best test score, and plays a run in the
+  MuJoCo viewer (*Watch in the twin*, also `train_grasp.py --watch <policy>`). Steps 6–8 are
+  labelled as imitation learning, with a heading above each group that says how the two
+  differ.
+
+### Fixed
+
+- *Stop* in step 7 left the training running: it killed `uv run`, which cannot pass that on
+  to the script. Stopping now ends the whole process tree.
+
+- The holder's turning spring was scaled by the can's largest inertia, so the can spun about
+  its own axis in the holder; at a 2 ms timestep that was unstable. Spring and damping now
+  follow the inertia about each axis.
 
 ## [0.14.0] - 2026-12-11
 
@@ -409,7 +441,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.11.0...v0.12.0

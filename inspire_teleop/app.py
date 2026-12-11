@@ -62,9 +62,10 @@ from .driver import (
 )
 from .latency import analyze
 from .policy import DEFAULT_ACTION_STEPS, Model, find_models, trial_counts
+from .rl import DEFAULT_RL_STEPS, RLProgress, RLRun, find_runs, train_command, watch_command
 from .routines import SWEEP_SPEEDS, hand_check, step_sweep, write_step_csv
 from .session import CALIBRATION_SAMPLES, Snapshot, TeleopSession
-from .training import DEFAULT_STEPS, Progress, TrainingJob, find_uv, task_counts
+from .training import DEFAULT_STEPS, Progress, TrainingJob, find_uv, stop_tree, task_counts
 from .twin import serial as twin_serial
 
 ORANGE = QColor(255, 170, 0)
@@ -558,8 +559,16 @@ class MainWindow(QMainWindow):
         v.addWidget(self.log_check)
         col.addWidget(box)
 
+        col.addWidget(
+            self._section(
+                "Imitation learning (steps 6–8)",
+                "The hand learns to copy you: you teleoperate it while a camera records, and a "
+                "policy is trained on those demonstrations to repeat them on the real hand.",
+            )
+        )
+
         # 6. demonstrations
-        box = QGroupBox("6  Record demonstrations")
+        box = QGroupBox("6  Record demonstrations · imitation learning")
         v = QVBoxLayout(box)
         hint = QLabel(
             "Aim a second camera at the robot hand and the object. An episode saves that "
@@ -618,11 +627,12 @@ class MainWindow(QMainWindow):
         col.addWidget(box)
 
         # 7. training
-        box = QGroupBox("7  Train a policy")
+        box = QGroupBox("7  Train from demonstrations · imitation learning")
         v = QVBoxLayout(box)
         hint = QLabel(
             "Trains an ACT policy (LeRobot) on the graphics card from the successful episodes "
-            "of one task: first the episodes are exported, then the training runs. Needs an "
+            "of one task, to copy what you did: first the episodes are exported, then the "
+            "training runs. Needs an "
             "NVIDIA graphics card. The first run downloads LeRobot and PyTorch (several GB)."
         )
         hint.setWordWrap(True)
@@ -676,10 +686,10 @@ class MainWindow(QMainWindow):
         self._count_episodes()
 
         # 8. run a policy
-        box = QGroupBox("8  Run a policy")
+        box = QGroupBox("8  Run a policy · imitation learning")
         v = QVBoxLayout(box)
         hint = QLabel(
-            "The trained policy drives the hand from the scene camera; the webcam that tracks "
+            "A policy from step 7 drives the hand from the scene camera; the webcam that tracks "
             "you does nothing. Set up the scene as in the recordings, turn on Gentle grip in "
             "step 5 to limit the force, hand the object over as you did then, and mark each "
             "try. Stop opens the hand."
@@ -732,6 +742,97 @@ class MainWindow(QMainWindow):
         col.addWidget(box)
         self._find_models()
 
+        col.addWidget(
+            self._section(
+                "Reinforcement learning (step 9)",
+                "The hand learns by trial and error in the simulation, without demonstrations: "
+                "the can is handed over in thousands of ways and a policy is rewarded for "
+                "grasping and holding it.",
+            )
+        )
+
+        # 9. reinforcement learning in the twin
+        box = QGroupBox("9  Train in simulation · reinforcement learning")
+        v = QVBoxLayout(box)
+        hint = QLabel(
+            "Trains the can handover in thousands of MuJoCo twins at once on the graphics "
+            "card; 100 million steps take about 13 hours on an RTX 4070 Laptop, and the "
+            "computer is kept awake meanwhile. About every 10 minutes the policy is tested on "
+            "handovers it never trained on. Not for the real hand yet: the policy uses where "
+            "the can is, which only the simulation knows. Needs an NVIDIA graphics card."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(hint)
+        grid = QGridLayout()
+        self.rl_steps = QSpinBox()
+        self.rl_steps.setRange(1, 1000)
+        self.rl_steps.setValue(DEFAULT_RL_STEPS // 1_000_000)
+        self.rl_steps.setSuffix(" million")
+        self.rl_steps.setToolTip("Simulated control steps in total, over all twins.")
+        grid.addWidget(QLabel("Steps"), 0, 0)
+        grid.addWidget(self.rl_steps, 0, 1)
+        v.addLayout(grid)
+        row = QHBoxLayout()
+        self.rl_btn = QPushButton("Train in simulation")
+        self.rl_btn.setMinimumHeight(36)
+        self.rl_btn.clicked.connect(self._start_rl)
+        self.rl_stop_btn = QPushButton("Stop")
+        self.rl_stop_btn.setToolTip(
+            "The policy is saved at every test (about every 10 minutes) and kept."
+        )
+        self.rl_stop_btn.clicked.connect(self._stop_rl)
+        row.addWidget(self.rl_btn, stretch=2)
+        row.addWidget(self.rl_stop_btn, stretch=1)
+        v.addLayout(row)
+        self.rl_progress = QProgressBar()
+        self.rl_progress.setTextVisible(False)
+        self.rl_progress.setFixedHeight(8)
+        v.addWidget(self.rl_progress)
+        self.rl_status = QLabel()
+        self.rl_status.setWordWrap(True)
+        v.addWidget(self.rl_status)
+        self.rl_plot = pg.PlotWidget()
+        self.rl_plot.setBackground("#151515")
+        self.rl_plot.setFixedHeight(130)
+        self.rl_plot.setYRange(0, 100)
+        self.rl_plot.setLabel("left", "held %")
+        self.rl_plot.setLabel("bottom", "million steps")
+        self.rl_curve = self.rl_plot.plot(
+            pen=pg.mkPen(ORANGE, width=2), symbol="o", symbolSize=5, symbolBrush=ORANGE
+        )
+        self.rl_plot.setVisible(False)
+        v.addWidget(self.rl_plot)
+        grid = QGridLayout()
+        self.rl_run_combo = QComboBox()
+        self.rl_run_combo.currentIndexChanged.connect(lambda _: self._show_rl_run())
+        refresh = QPushButton("↻")
+        refresh.setFixedWidth(32)
+        refresh.setToolTip("Look for new training runs.")
+        refresh.clicked.connect(self._find_rl_runs)
+        grid.addWidget(QLabel("Result"), 0, 0)
+        grid.addWidget(self.rl_run_combo, 0, 1)
+        grid.addWidget(refresh, 0, 2)
+        v.addLayout(grid)
+        self.rl_watch_btn = QPushButton("Watch in the twin")
+        self.rl_watch_btn.setToolTip(
+            "Opens the MuJoCo viewer and plays the policy on the test handovers in real time."
+        )
+        self.rl_watch_btn.clicked.connect(self._watch_rl)
+        v.addWidget(self.rl_watch_btn)
+        self.rl_result = QLabel()
+        self.rl_result.setWordWrap(True)
+        self.rl_result.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(self.rl_result)
+        col.addWidget(box)
+        self.rl_proc: QProcess | None = None
+        self.rl_watch_proc: QProcess | None = None
+        self._watch_partial = ""
+        self.rl_progress_data = RLProgress()
+        self.rl_tail: deque[str] = deque(maxlen=12)
+        self._rl_stopping = False
+        self._find_rl_runs()
+
         # status + log
         self.stats = QLabel()
         self.stats.setStyleSheet("font-family: monospace;")
@@ -750,6 +851,15 @@ class MainWindow(QMainWindow):
         scroll.setFixedWidth(max(400, panel.sizeHint().width() + scrollbar_w + 8))
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         return scroll
+
+    def _section(self, title: str, text: str) -> QLabel:
+        label = QLabel(
+            f"<span style='color:{ORANGE.name()}; font-weight:600'>{title}</span><br>"
+            f"<span style='color:{MUTED}'>{text}</span>"
+        )
+        label.setWordWrap(True)
+        label.setContentsMargins(2, 8, 2, 0)
+        return label
 
     def _slider(self, grid: QGridLayout, row: int, name: str, lo: int, hi: int, value: int):
         slider = QSlider(Qt.Orientation.Horizontal)
@@ -989,7 +1099,7 @@ class MainWindow(QMainWindow):
     def _stop_training(self) -> None:
         if self.train_proc is not None:
             self._train_stopping = True
-            self.train_proc.kill()
+            stop_tree(self.train_proc.processId())
 
     def _update_training(self) -> None:
         running = self.train_proc is not None
@@ -1021,6 +1131,168 @@ class MainWindow(QMainWindow):
         else:
             text = f"{_dot(MUTED)} Ready to train"
         self.train_status.setText(text)
+
+    # reinforcement learning ---------------------------------------------------
+
+    def _rl_process(self, command: list[str], output, finished) -> QProcess:
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONUNBUFFERED", "1")
+        proc.setProcessEnvironment(env)
+        proc.readyReadStandardOutput.connect(output)
+        proc.finished.connect(finished)
+        proc.start(command[0], command[1:])
+        return proc
+
+    def _start_rl(self) -> None:
+        if self.rl_proc is not None:
+            return
+        uv = find_uv()
+        if uv is None:
+            self.log("Training in simulation needs uv; install it from https://docs.astral.sh/uv/")
+            return
+        steps = self.rl_steps.value() * 1_000_000
+        self.rl_progress_data = RLProgress()
+        self.rl_tail.clear()
+        self.rl_curve.setData([], [])
+        self.rl_plot.setVisible(False)
+        self._rl_stopping = False
+        self.log(f"Reinforcement learning in the twin: {steps:,} steps.")
+        self.rl_proc = self._rl_process(
+            train_command(uv, steps), self._rl_output, self._rl_finished
+        )
+        self.rl_proc.errorOccurred.connect(self._rl_error)
+        self._update_rl()
+
+    def _rl_output(self) -> None:
+        if self.rl_proc is None:
+            return
+        text = bytes(self.rl_proc.readAllStandardOutput().data()).decode(errors="replace")
+        before = len(self.rl_progress_data.evals)
+        self.rl_progress_data.feed(text)
+        self.rl_tail.extend(line for line in re.split(r"[\r\n]+", text) if line.strip())
+        evals = self.rl_progress_data.evals
+        if len(evals) > before:
+            steps, held = evals[-1]
+            self.log(f"Simulation test at {steps:.1f}M steps: {held:.0%} held.")
+
+    def _rl_finished(self, code: int, status: QProcess.ExitStatus) -> None:
+        self._rl_output()
+        self.rl_proc = None
+        if self._rl_stopping:
+            self.log("Training in simulation stopped; the latest policy is kept.")
+        elif code != 0 or status != QProcess.ExitStatus.NormalExit:
+            self.log(f"Training in simulation failed (exit code {code}). Last output:")
+            for line in self.rl_tail:
+                self.log(f"  {line[-160:]}")
+        else:
+            self.log("Training in simulation finished.")
+        self._find_rl_runs()
+
+    def _rl_error(self, error: QProcess.ProcessError) -> None:
+        if error != QProcess.ProcessError.FailedToStart or self.rl_proc is None:
+            return
+        self.log(f"Could not start the training in simulation: {self.rl_proc.errorString()}")
+        self.rl_proc = None
+
+    def _stop_rl(self) -> None:
+        if self.rl_proc is not None:
+            self._rl_stopping = True
+            stop_tree(self.rl_proc.processId())
+
+    def _update_rl(self) -> None:
+        running = self.rl_proc is not None
+        self.rl_btn.setEnabled(not running)
+        self.rl_stop_btn.setEnabled(running)
+        self.rl_steps.setEnabled(not running)
+        self.rl_watch_btn.setEnabled(
+            self.rl_run_combo.currentData() is not None and self.rl_watch_proc is None
+        )
+        p = self.rl_progress_data
+        if not running:
+            self.rl_status.setText(f"{_dot(MUTED)} Ready to train in simulation")
+            return
+        if p.iterations:
+            self.rl_progress.setRange(0, p.iterations)
+            self.rl_progress.setValue(p.iteration)
+            text = (
+                f"{_dot('#ffaa00')} Round {p.iteration}/{p.iterations} · {p.steps:.1f}M steps · "
+                f"{p.rate:,} steps/s"
+            )
+            if p.evals:
+                text += f" · last test {p.evals[-1][1]:.0%} held"
+        elif "train" in p.targets:
+            self.rl_progress.setRange(0, 0)
+            ok, n = p.targets["train"]
+            text = f"{_dot('#ffaa00')} {ok} of {n} handovers can be held; preparing the test set…"
+        else:
+            self.rl_progress.setRange(0, 0)
+            text = (
+                f"{_dot('#ffaa00')} Finding which handovers the hand can hold (first run: "
+                "downloads, then about 15 minutes)…"
+            )
+        self.rl_status.setText(text)
+        if p.evals:
+            steps, held = zip(*p.evals, strict=True)
+            self.rl_curve.setData(list(steps), [100 * h for h in held])
+            self.rl_plot.setVisible(True)
+
+    def _find_rl_runs(self) -> None:
+        current = self.rl_run_combo.currentData()
+        self.rl_run_combo.blockSignals(True)
+        self.rl_run_combo.clear()
+        for run in find_runs():
+            self.rl_run_combo.addItem(run.label, run)
+            if current is not None and run.path == current.path:
+                self.rl_run_combo.setCurrentIndex(self.rl_run_combo.count() - 1)
+        self.rl_run_combo.blockSignals(False)
+        self._show_rl_run()
+
+    def _show_rl_run(self) -> None:
+        run: RLRun | None = self.rl_run_combo.currentData()
+        if run is None:
+            self.rl_result.setText("No result yet: train in simulation first.")
+            return
+        if run.best is None:
+            self.rl_result.setText(f"Not tested yet · {run.path}")
+            return
+        text = (
+            f"Best test: {run.best:.0%} of {run.episodes} new handovers held "
+            f"(latest {run.latest:.0%})"
+        )
+        if run.cpu is not None:
+            text += f" · on the CPU twin {run.cpu:.0%}"
+        self.rl_result.setText(f"{text} · {run.path}")
+
+    def _watch_rl(self) -> None:
+        run: RLRun | None = self.rl_run_combo.currentData()
+        if run is None or self.rl_watch_proc is not None:
+            return
+        uv = find_uv()
+        if uv is None:
+            self.log("Watching needs uv; install it from https://docs.astral.sh/uv/")
+            return
+        self.log(f"Playing {run.policy} in the MuJoCo viewer; close the viewer to stop.")
+        self._watch_partial = ""
+        self.rl_watch_proc = self._rl_process(
+            watch_command(uv, run.policy), self._watch_output, self._watch_finished
+        )
+
+    def _watch_output(self) -> None:
+        if self.rl_watch_proc is None:
+            return
+        text = bytes(self.rl_watch_proc.readAllStandardOutput().data()).decode(errors="replace")
+        *lines, self._watch_partial = re.split(r"[\r\n]+", self._watch_partial + text)
+        for line in lines:
+            if line.startswith("handover "):
+                self.log(line)
+
+    def _watch_finished(self, code: int, status: QProcess.ExitStatus) -> None:
+        self._watch_output()
+        self.rl_watch_proc = None
+        if code != 0 or status != QProcess.ExitStatus.NormalExit:
+            self.log(f"The viewer stopped (exit code {code}).")
 
     # policy -----------------------------------------------------------------
 
@@ -1432,6 +1704,7 @@ class MainWindow(QMainWindow):
 
         self._update_recording(snap)
         self._update_training()
+        self._update_rl()
         self._update_policy(snap)
 
         def fmt(v: float) -> str:
@@ -1473,8 +1746,11 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         if self.train_proc is not None:
             self._train_stopping = True
-            self.train_proc.kill()
-            self.train_proc.waitForFinished(3000)
+        for proc in (self.train_proc, self.rl_proc, self.rl_watch_proc):
+            if proc is not None:
+                stop_tree(proc.processId())
+                if not proc.waitForFinished(3000):
+                    proc.kill()
         self.session.close()
         if self.twin_view is not None:
             self.twin_view.close_renderer()

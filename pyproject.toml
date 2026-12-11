@@ -1,6 +1,6 @@
 [project]
 name = "inspire-hand-teleop"
-version = "0.14.0"
+version = "0.15.0"
 description = "Real-time webcam teleoperation of the Inspire RH56 dexterous hand."
 readme = "README.md"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
@@ -92,7 +92,12 @@ markers = ["twin: the simulated hand runs the MuJoCo digital twin (needs the sim
 
 [tool.coverage.run]
 source = ["inspire_teleop"]
-omit = ["inspire_teleop/learning/*"]  # run in LeRobot's environment; tested in tests/test_training.py
+omit = [
+    "inspire_teleop/learning/*",  # run in LeRobot's environment; tested in tests/test_training.py
+    # need MuJoCo Warp and a CUDA device (learning/train_grasp.py); tested in tests/test_batch.py
+    "inspire_teleop/twin/batch.py",
+    "inspire_teleop/twin/batch_task.py",
+]
 concurrency = ["thread"]
 
 [tool.coverage.report]

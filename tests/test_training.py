@@ -220,11 +220,23 @@ def test_progress_is_read_from_the_export_and_training_output():
 # the scripts that run in LeRobot's environment -------------------------------
 
 
-@pytest.mark.parametrize("script", sorted(LEARNING.glob("*.py")), ids=lambda p: p.name)
+GRASP_SCRIPT = LEARNING / "train_grasp.py"
+
+
+@pytest.mark.parametrize(
+    "script", sorted(set(LEARNING.glob("*.py")) - {GRASP_SCRIPT}), ids=lambda p: p.name
+)
 def test_learning_scripts_are_valid_python_3_12(script):
     ast.parse(script.read_text(), feature_version=(3, 12))
     assert 'requires-python = ">=3.12,<3.14"' in script.read_text()
     assert 'dependencies = ["lerobot[training]==0.7.0"]' in script.read_text()
+
+
+def test_the_grasp_training_runs_in_its_own_gpu_environment():
+    text = GRASP_SCRIPT.read_text()
+    ast.parse(text, feature_version=(3, 12))
+    assert 'requires-python = "==3.12.*"' in text
+    assert '"mujoco-warp==4.1.0"' in text and '"torch==2.15.0"' in text
 
 
 def test_the_export_reads_the_chosen_folder_and_filters_by_task(tmp_path, monkeypatch):

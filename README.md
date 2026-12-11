@@ -131,7 +131,8 @@ The sidebar walks through seven steps:
    for heavy objects), even when you make a full fist. Blue ticks next to each bar show where
    the twin predicts the actuator should be by now; when one stays behind that, its bar turns
    red and the status line names it ([predicted versus measured](#how-it-works)).
-6. **Record demonstrations.** Pick the second camera (aimed at the robot hand and the
+6. **Record demonstrations** (steps 6–8 are imitation learning: the hand learns to copy
+   you). Pick the second camera (aimed at the robot hand and the
    object, not at you), start it, describe the task (for example *pick up the Red Bull
    can*) and press *Start episode* while teleoperating. Perform the task, then press *Save:
    success*, *Save: failed* or *Discard*. Each episode is a folder in
@@ -151,6 +152,13 @@ The sidebar walks through seven steps:
    *Gentle grip* (step 5) to limit the force, and hand the object over as you did then.
    After each try press *Try: success* or *Try: failed*; the app counts the success rate.
    *Stop policy* opens the hand (see [Running a policy](#running-a-policy)).
+9. **Train in simulation** (reinforcement learning: the hand learns by trial and error in
+   the MuJoCo twin, without demonstrations). Set the number of steps and press *Train in
+   simulation*: the can handover trains on the graphics card in thousands of twins at once,
+   with the computer kept awake, and the app shows each test on new handovers as a curve.
+   *Watch in the twin* plays a run in the MuJoCo viewer. The policy uses where the can is,
+   which only the simulation knows, so it does not run on the real hand yet (see
+   [Training on the GPU](docs/twin.md#training-on-the-gpu)).
 
 ### Command line
 
@@ -404,7 +412,8 @@ inspire_teleop/
   cli.py         `inspire-teleop` command line
   assets/        app icon
   twin/          digital twin: fitted actuator model, MuJoCo model, DigitalTwin, the
-                 emulated serial port on the twin and the app's 3D rendering
+                 emulated serial port on the twin, the app's 3D rendering, the can
+                 handover task and its GPU version (MuJoCo Warp)
 scripts/         measurement probes, plots, twin build, fit and sim-vs-real comparison
 tests/           unit, vision and headless app tests (no hardware or webcam needed)
 docs/            hardware notes, digital twin, measured data and images
@@ -438,7 +447,10 @@ The tests need no hand and no webcam:
   (RMSE below 35 units per actuator) and for dead time, speed limits and end offsets; the
   MuJoCo twin follows commands and the thumb stops on the closed fingers. The simulated
   hand runs on the twin through the session and the app, and the 3D view renders offscreen
-  (EGL). Skipped without the `sim` extra.
+  (EGL). Skipped without the `sim` extra. The can handover: the scripted grip holds the can,
+  a thumb left out or two fingers on top do not count as a grasp, and the reward ranks them.
+  The GPU twin (`tests/test_batch.py`, skipped without MuJoCo Warp and a CUDA device) matches
+  the CPU twin's stop angles, forces, geometry and observation.
 - **Predicted versus measured**: the teleoperation and bottle recordings are replayed through
   the shadow twin and the lag detector (nothing flagged in free motion, all four fingers on
   the bottle); a simulated object under the index is flagged through the session and the app.
@@ -490,7 +502,9 @@ for dependency and GitHub Actions updates.
 - [x] Red Bull policy on the physical hand: 25 of 33 tries succeeded (76%); success dropped
       from 89% (first 19 tries) to 57% (last 14) while the camera position shifted and the
       can got dented
-- [ ] RL grasping in simulation, transferred to the physical hand
+- [ ] RL grasping in simulation, transferred to the physical hand. In progress: the can
+      handover trains on the GPU, 19% held after 5 million steps
+      ([details](docs/twin.md#training-on-the-gpu))
 
 ---
 
