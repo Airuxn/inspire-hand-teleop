@@ -487,7 +487,9 @@ for dependency and GitHub Actions updates.
       export them to a LeRobot dataset
 - [x] Train an ACT policy from the app on the recorded demonstrations (LeRobot)
 - [x] Run a trained policy on the hand from the app and count successful tries
-- [ ] Measure the Red Bull policy's success rate on the physical hand
+- [x] Red Bull policy on the physical hand: 25 of 33 tries succeeded (76%); success dropped
+      from 89% (first 19 tries) to 57% (last 14) while the camera position shifted and the
+      can got dented
 - [ ] RL grasping in simulation, transferred to the physical hand
 
 ---
