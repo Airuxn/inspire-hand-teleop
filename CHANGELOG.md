@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- A can handover in the MuJoCo twin (`inspire_teleop/twin/handover.py`): an empty 250 ml can
+  brought in by a compliant holder that lets go, contact-based force readings, fingers that
+  stall at the force limit, and a reinforcement-learning task with randomised placement,
+  approach, timing, stall torque, force scale and friction. A grasp counts only with all four
+  fingers and a bent thumb on the can.
+- `scripts/train_handover.py` trains a PPO policy on that task on the CPU, evaluates every
+  checkpoint without action noise, and plays a policy in the MuJoCo viewer (`--watch`) or
+  writes a GIF or MP4 (`--video`). Work in progress: after 2 million steps the policy holds the
+  can in 52 of 100 episodes, the scripted grip in 58.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added

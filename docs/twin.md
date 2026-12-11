@@ -168,6 +168,78 @@ that breaks these results fails the tests.
   thumb–finger contact differs: in the fist pose above, thumb_bend stops at 153 on 3.3.7 and
   at 375–379 on 3.17.0, 4.0.1 and 4.1.0; the teleop validation RMSE on 3.3.7 is 44.9 / 46.7.
 
+## Handing over a can
+
+`inspire_teleop/twin/handover.py` adds an empty 250 ml can (134 × 53.3 mm, 10 g) to the twin,
+lying across the palm as in the recorded demonstrations. The person handing it over is a spring
+towards a target pose, capped at 3 N, plus the can's weight; it brings the can in and later
+lets go. A rigid weld instead pinned the can while the thumb rotated into it, 12.6 mm deep.
+Three changes to the twin make the grasp work:
+
+- **Force sensor.** Each actuator reads the torque that the can's contacts put on its joint
+  chain (mimic factors included), so free closing reads 0, as the real sensors read 13–40 g.
+- **Stall at the force limit.** When that load passes the limit the actuator stops and holds
+  its position until an opening command, as the real hand's readings stay constant while
+  holding. Without this, a position servo pushes the can out of the holder.
+- **Contact settings.** An elliptic friction cone, `impratio` 10 and 5 noslip iterations;
+  with MuJoCo's defaults the closed hand let the can slide out in free fall. With these
+  settings an open hand and a thumb alone still drop it. The can's contacts are stiffer than
+  the default (`solref` 0.005 s): the deepest overlap with the hand in 20 handovers is 4.3 mm
+  (median 2.0), against 8.0 mm with the default.
+
+**Calibration.** On 2026-12-11 the hand closed on the can with `scripts/force_probe.py close
+--thumb-rotate 36 --label can` (speed 300), the can held by hand:
+
+| Recording | Stop angles (little … thumb rotate) | Forces (g) |
+|---|---|---|
+| `FORCE_SET` 500 | 404, 382, 400, 481, 667, 298 | 116, 838, 498, 64, 1383, 550 |
+| `FORCE_SET` 200 | 435, 375, 554, 646, 750, 21 | 20, 493, −6, −16, 145, 95 |
+| twin, stall 0.4 N·m, can at (40, −15, 166) mm | 440, 432, 438, 446, 591, 465 | 750, 710, 612, 547, 869, 787 |
+
+The stall torque and placement were searched to match the stop angles of the 500 recording
+(RMSE 82 units with the final contact settings); the gram scale (2200 g per N·m) is the ratio
+of its force sum to the twin's in that search.
+In the 200 recording the thumb rotated in, so the can sat elsewhere, and index and middle stopped
+with almost no force; that is not reproduced. With `FORCE_SET` 200 the hand kept the can after
+the hand holding it let go. Photos of the free hand at 500 and 298 matched the twin's finger
+poses. In the 100 demonstrations (teleoperation, `FORCE_SET` 500) the fingers closed further,
+to 270–370, also in the first ten grasps, before the can was dented.
+
+**Placement.** The straight thumb spans z 96–176 mm; rotating in, it sweeps the space in
+front of the palm, so a can centred below 176 mm is always in its way. With the order of the
+demonstrations (thumb rotates in first, then everything closes) and the can at x 36,
+y −30, z 168–174 mm, all five bending actuators read force (342–1391 g) and the can stays
+after release.
+
+**Task.** `HandoverTask` samples per episode the placement (x 34–42, y −35 to −5,
+z 166–178 mm, tilted up to 10° two ways), the approach (60–100 mm in front, up to 30 mm to
+either side and 40 mm above), when the can arrives (0.3–0.6 s) and is released (1.2–1.8 s),
+the stall torque and gram scale (±30 %) and the can's friction (0.5–1.0, not measured). The
+policy sees what the hand reports, angles and forces, plus its last targets, and sets the six
+targets at 30 Hz. A grasp needs all four fingers and the bent thumb (below 900) above 150 g,
+as in the demonstrations. In the twin, index and middle alone keep the can pressed against
+the palm in 30 of 30 episodes; that is not compared with the real hand, and it does not count
+as a grasp. Reward per step: +1 while the released can stays within 30 mm in a grasp, +0.1 per
+grasp part in contact once the can has arrived, −0.2 per 1000 g of bending-actuator force,
+−0.5 × the squared target change (per 1000), −50 for a drop.
+
+```bash
+uv run scripts/train_handover.py --steps 2000000   # PPO, 16 simulations on the CPU, ~24 min
+```
+
+PPO starts with a narrower action noise (standard deviation 0.37 instead of 1); with 1 the
+policy held the can with noise and failed without it (100 % against 26 %). Every checkpoint is
+evaluated without noise into `progress.json`. Without the contact term the policy found no full
+grasp in 1.6 million steps and closed only the middle finger.
+
+| 100 episodes without noise, 2 million steps | Held | Dropped | No grasp |
+|---|---|---|---|
+| PPO policy | 52 | 10 | 38 |
+| Scripted grip (thumb in, then close everything) | 58 | 20 | 22 |
+
+The policy closes all four fingers (429–448) and bends the thumb (697, demonstrations 638), but
+leaves the thumb rotation at 627, where the demonstrations reach 36.
+
 ## Reproducing
 
 ```bash
