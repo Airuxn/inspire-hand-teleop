@@ -5,6 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-11
+
+### Added
+
+- Step 8 in the app, Run a policy: pick a trained policy and press *Run policy*. The policy
+  drives the hand from the scene camera; *Try: success* and *Try: failed* save each try to
+  `evaluation.csv` in the training run's folder, with its duration and highest finger force,
+  and the app shows the success rate. *Look again every* sets how many of ACT's planned
+  actions run before it looks at the camera again (10 frames by default instead of 100).
+  *Stop policy*, a disconnect, a lost connection, a stopped scene camera or a crashed policy
+  ends the run and opens the hand. With the Red Bull policy, the simulated hand and a
+  recorded episode as camera, it answered 29.7 frames per second, 9 ms per prediction.
+
+### Changed
+
+- Teleoperation, the hand tests and the *Open hand* button stop or wait for a running policy.
+- The camera lists show each camera's name ("Integrated Camera (video2)") and only the
+  devices that deliver images, not the metadata node every USB camera also has.
+- The Train step's explanation no longer quotes this project's laptop (export minutes, steps
+  per second on its graphics card); it says an NVIDIA graphics card is needed. The measured
+  times stay in the README.
+
+### Fixed
+
+- After a reboot the app could swap the tracking and the scene camera: Linux numbers the
+  cameras in the order it finds them, and the app always started with camera 0. The app now
+  remembers both cameras by their stable name (`/dev/v4l/by-id`) in `settings.json` and
+  picks them wherever they are numbered; `inspire-teleop app --camera N` still forces one.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added
@@ -368,7 +397,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.10.0...v0.11.0

@@ -108,7 +108,8 @@ The sidebar walks through seven steps:
    MuJoCo digital twin and a 3D view of the hand appears next to the camera (see
    [Digital twin](#digital-twin)). If the USB cable or the power drops, the hand holds its
    pose and the app shows *Connection lost*; connect again once it is back.
-2. **Camera.** Starts automatically and shows which hand is tracked.
+2. **Camera.** Starts automatically and shows which hand is tracked. The app remembers the
+   tracking and the scene camera by name, so a reboot that renumbers them changes nothing.
 3. **Test the hand.** One button: clears error flags, moves each finger in turn (slow, low
    force), then zeroes the force sensors (the hand moves by itself for about 15 s) and reports
    the error flags. Tick *Advanced* to measure the step response.
@@ -144,6 +145,12 @@ The sidebar walks through seven steps:
    steps, then press *Train*. The app exports those episodes to a LeRobot dataset and trains
    an ACT policy on the graphics card, with a progress bar, the loss curve and *Stop*. The
    app log names the folder of the trained policy (see [Training](#training)).
+8. **Run a policy.** With the hand connected and the scene camera running, pick a trained
+   policy and press *Run policy*: the policy drives the hand from the scene camera, the
+   webcam that tracks you does nothing. Set the scene up as in the recordings, turn on
+   *Gentle grip* (step 5) to limit the force, and hand the object over as you did then.
+   After each try press *Try: success* or *Try: failed*; the app counts the success rate.
+   *Stop policy* opens the hand (see [Running a policy](#running-a-policy)).
 
 ### Command line
 
@@ -265,6 +272,30 @@ inspire-teleop train --dataset.repo_id=local/hold_red_bull_can \
     --output_dir=$HOME/.local/share/inspire-hand-teleop/policies/hold_red_bull_can
 ```
 
+### Running a policy
+
+*Run policy* starts `inspire_teleop/learning/run_policy.py` in the same LeRobot environment
+and loads the policy on the graphics card. For every new scene camera frame the app sends
+the image (RGB, as the export stored it) and the state (six measured angles and six forces)
+over a pipe, and submits the six actions it gets back to the hand, clipped to 0–1000. The
+hand opens at the start; teleoperation, the hand tests and recording are off while the
+policy runs. A lost connection, a stopped scene camera or a policy that exits stops the run
+and opens the hand when it still answers; the log shows the policy's last output.
+
+ACT predicts 100 actions (3.3 s) from one frame. *Look again every* sets how many of them
+run before the policy looks at the camera again (LeRobot's `n_action_steps`), 10 by
+default, so the hand reacts to the object every third of a second instead of every 3.3 s.
+
+Each try is appended to `evaluation.csv` in the training run's folder: time, model, result,
+duration, the highest finger force in grams, *Look again every* and the gentle grip limit
+(empty when off). The app shows the count and success rate for the chosen policy.
+
+With the Red Bull policy (ACT, 100 000 steps), the simulated hand, and a recorded episode
+played back as the scene camera, the policy was ready 2.5 s after *Run policy*, answered 29.7
+frames per second, and took 9 ms per prediction (171 ms for the first). It closed the index
+when the can came into view and opened it again about 2.5 s later, as in the recording.
+This only shows that the chain works: a policy is tested by trying it on the hand.
+
 ## How it works
 
 ```mermaid
@@ -361,7 +392,8 @@ inspire_teleop/
   demos.py       demonstration episodes: scene camera video, state and action per frame;
                  splitting a recording into one episode per grasp
   training.py    export and training commands for the app and the CLI, progress parsing
-  learning/      LeRobot export and training scripts, run in their own environment
+  policy.py      runs a trained policy on the hand, counts successful tries
+  learning/      LeRobot export, training and policy scripts, run in their own environment
   grasp.py       contact and grasp detection from the force sensors
   session.py     camera -> tracking -> retargeting -> hand pipeline
   calibration_flow.py  guided calibration steps of the app
@@ -419,6 +451,10 @@ The tests need no hand and no webcam:
   the first command and rejects gaps; progress is parsed from real LeRobot output; the app
   runs export and training as processes (stand-ins for LeRobot), shows failures with their
   output, and stops them. The LeRobot scripts are checked to parse as Python 3.12.
+- **Running a policy**: a stand-in process speaks the policy protocol (checked to match
+  `run_policy.py`); its actions reach the emulated hand clipped to 0–1000, tries are saved
+  and counted, and a crash, a disconnect, a lost connection or a stopped scene camera ends
+  the run and opens the hand, through the session and through the app's buttons.
 - **CLI and routines**: `ports`, `check`, `wiggle`, `step`, `force-zero`, `latency`, `run`,
   error messages and exit codes.
 
@@ -450,7 +486,8 @@ for dependency and GitHub Actions updates.
 - [x] Record teleoperated demonstrations (scene camera, state and action per frame) and
       export them to a LeRobot dataset
 - [x] Train an ACT policy from the app on the recorded demonstrations (LeRobot)
-- [ ] Run a trained policy on the hand and measure how often it succeeds
+- [x] Run a trained policy on the hand from the app and count successful tries
+- [ ] Measure the Red Bull policy's success rate on the physical hand
 - [ ] RL grasping in simulation, transferred to the physical hand
 
 ---

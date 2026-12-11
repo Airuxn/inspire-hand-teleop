@@ -13,6 +13,7 @@ from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 import inspire_teleop.app as app_module  # noqa: E402
+from inspire_teleop.cameras import CameraInfo  # noqa: E402
 from inspire_teleop.driver import FINGERS  # noqa: E402
 
 OPEN, CLOSED = 700, 300
@@ -23,6 +24,22 @@ def qapp():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app_module._dark_palette(app)
     return app
+
+
+WEBCAM = CameraInfo(0, "Webcam", "usb-webcam")
+
+
+@pytest.fixture(autouse=True)
+def one_camera(monkeypatch):
+    """The app sees one camera, whatever this machine has."""
+    monkeypatch.setattr(app_module, "list_cameras", lambda: [WEBCAM])
+
+
+def add_scene_camera(win, index: int = 2) -> CameraInfo:
+    camera = CameraInfo(index, f"Scene cam {index}", f"usb-scene-{index}")
+    win.scene_combo.addItem(camera.label, camera)
+    win.scene_combo.setCurrentIndex(win.scene_combo.count() - 1)
+    return camera
 
 
 @pytest.fixture
@@ -293,12 +310,12 @@ def test_recording_a_demonstration(qapp, window, demo_root):
     assert pump(qapp, lambda: win.teleop_btn.isEnabled())
     assert "0 episodes saved" in win.episodes_label.text()
 
-    win.scene_combo.setCurrentText("0")
+    assert win.scene_combo.currentData() == WEBCAM, "no other camera"
     win.scene_btn.click()
-    assert "Camera 0 already tracks your hand" in log_text(win)
-    win.scene_combo.addItem("2")
-    win.scene_combo.setCurrentText("2")
+    assert "Webcam (video0) already tracks your hand" in log_text(win)
+    add_scene_camera(win)
     win.scene_btn.click()
+    assert "Scene camera Scene cam 2 (video2) started." in log_text(win)
     assert pump(qapp, lambda: win.scene_view.pixmap() is not None and not win.scene_view.text())
     assert "Start teleoperation to record" in win.record_status.text()
     win.teleop_btn.click()
@@ -337,10 +354,40 @@ def test_recording_a_demonstration(qapp, window, demo_root):
 def test_the_scene_camera_defaults_to_the_other_camera(qapp, still_camera, tmp_path, monkeypatch):
     still_camera("victory")
     monkeypatch.setattr(app_module, "list_serial_ports", lambda: [])
-    monkeypatch.setattr(app_module, "_cameras", lambda: [0, 4])
+    other = CameraInfo(4, "HD Camera", "usb-hd")
+    monkeypatch.setattr(app_module, "list_cameras", lambda: [WEBCAM, other])
     win = app_module.MainWindow(tmp_path / "calib.json", camera_index=0)
     try:
-        assert win.scene_combo.currentText() == "4"
+        assert win.scene_combo.currentData() == other
+    finally:
+        win.close()
+
+
+def test_the_cameras_are_remembered_by_name_not_number(qapp, still_camera, tmp_path, monkeypatch):
+    """After a reboot Linux can swap the numbers; the app follows the names."""
+    still_camera("victory")
+    monkeypatch.setattr(app_module, "list_serial_ports", lambda: [])
+    webcam, hd = CameraInfo(0, "Integrated Camera", "usb-int"), CameraInfo(2, "HD Camera", "usb-hd")
+    monkeypatch.setattr(app_module, "list_cameras", lambda: [webcam, hd])
+    win = app_module.MainWindow(tmp_path / "calib.json")
+    assert win.camera_combo.currentData() == webcam, "nothing remembered: the first camera"
+    win.camera_btn.click()
+    win.camera_combo.setCurrentIndex(1)
+    win.camera_btn.click()
+    assert "Camera HD Camera (video2) started." in log_text(win)
+    win.scene_combo.setCurrentIndex(0)
+    win.scene_btn.click()
+    assert "Scene camera Integrated Camera (video0) started." in log_text(win)
+    assert win.session.scene_camera_name == "Integrated Camera (video0)"
+    win.close()
+
+    swapped = [CameraInfo(0, "Integrated Camera", "usb-hd"), CameraInfo(2, "HD", "usb-int")]
+    monkeypatch.setattr(app_module, "list_cameras", lambda: swapped)
+    win = app_module.MainWindow(tmp_path / "calib.json")
+    try:
+        assert win.camera_combo.currentData().key == "usb-hd"
+        assert win.scene_combo.currentData().key == "usb-int"
+        assert "Camera Integrated Camera (video0) started." in log_text(win)
     finally:
         win.close()
 
@@ -350,8 +397,7 @@ def test_recording_errors_are_logged(qapp, window):
     win.connect_btn.click()
     assert pump(qapp, lambda: win.teleop_btn.isEnabled())
     win.teleop_btn.click()
-    win.scene_combo.addItem("2")
-    win.scene_combo.setCurrentText("2")
+    add_scene_camera(win)
     win.scene_btn.click()
     win.task_edit.setText("grasp")
     assert pump(qapp, lambda: win.record_btn.isEnabled())
@@ -378,8 +424,7 @@ def test_choosing_the_demonstration_folder(qapp, window, tmp_path, monkeypatch):
     win.connect_btn.click()
     assert pump(qapp, lambda: win.teleop_btn.isEnabled())
     win.teleop_btn.click()
-    win.scene_combo.addItem("2")
-    win.scene_combo.setCurrentText("2")
+    add_scene_camera(win)
     win.scene_btn.click()
     win.task_edit.setText("grasp")
     assert pump(qapp, lambda: win.record_btn.isEnabled())
@@ -393,9 +438,10 @@ def test_scene_camera_errors_are_logged(qapp, window, monkeypatch):
     def broken(index=0):
         raise RuntimeError("cannot open camera 2")
 
-    monkeypatch.setattr(app_module.TeleopSession, "start_scene_camera", lambda self, i: broken())
-    window.scene_combo.addItem("2")
-    window.scene_combo.setCurrentText("2")
+    monkeypatch.setattr(
+        app_module.TeleopSession, "start_scene_camera", lambda self, i, name: broken()
+    )
+    add_scene_camera(window)
     window.scene_btn.click()
     assert "Scene camera error: cannot open camera 2" in log_text(window)
 
@@ -512,3 +558,105 @@ def test_training_without_uv_says_how_to_get_it(qapp, window, demo_root, monkeyp
     window.train_btn.click()
     assert "Training needs uv" in log_text(window)
     assert window.train_proc is None
+
+
+FAKE_POLICY = """
+import struct, sys
+print("Loaded act", file=sys.stderr, flush=True)
+sys.stdout.buffer.write(b"R"); sys.stdout.buffer.flush()
+while kind := sys.stdin.buffer.read(1):
+    if kind == b"N":
+        continue
+    h, w, *state = struct.unpack("<HH12f", sys.stdin.buffer.read(52))
+    sys.stdin.buffer.read(h * w * 3)
+    sys.stdout.buffer.write(struct.pack("<6ff", 400, 400, 400, 400, 400, 400, 3.0))
+    sys.stdout.buffer.flush()
+"""
+
+
+def trained_policy(win, demo_root, monkeypatch, code: str = FAKE_POLICY) -> None:
+    import json
+    import sys
+
+    from inspire_teleop import session as session_module
+
+    path = demo_root.parent / "policies" / "can_1" / "checkpoints" / "last" / "pretrained_model"
+    path.mkdir(parents=True)
+    (path / "config.json").write_text("{}")
+    (path.parent / "training_state").mkdir()
+    (path.parent / "training_state" / "training_step.json").write_text(json.dumps({"step": 500}))
+    monkeypatch.setattr(app_module, "find_uv", lambda: "uv")
+    monkeypatch.setattr(
+        session_module, "policy_command", lambda uv, model, steps: [sys.executable, "-c", code]
+    )
+    win._find_models()
+
+
+def start_scene_camera(win) -> None:
+    add_scene_camera(win)
+    win.scene_btn.click()
+
+
+def test_running_a_policy_and_marking_tries(qapp, window, demo_root, monkeypatch):
+    win = window
+    assert "No trained policy yet" in win.trials_label.text()
+    assert pump(qapp, lambda: "Train a policy first" in win.policy_status.text())
+    assert not win.policy_btn.isEnabled()
+    trained_policy(win, demo_root, monkeypatch)
+    assert win.policy_combo.currentText() == "can_1 (500 steps)"
+    newer = demo_root.parent / "policies" / "can_2" / "checkpoints" / "last" / "pretrained_model"
+    newer.mkdir(parents=True)
+    (newer / "config.json").write_text("{}")
+    win._find_models()
+    assert win.policy_combo.currentText() == "can_1 (500 steps)", "the choice is kept"
+    assert win.policy_combo.itemText(0) == "can_2"
+    assert "0 tries: 0 success, 0 failed ·" in win.trials_label.text()
+    assert pump(qapp, lambda: "Connect the hand first" in win.policy_status.text())
+    win.connect_btn.click()
+    assert pump(qapp, lambda: "Start the scene camera" in win.policy_status.text())
+    start_scene_camera(win)
+    assert pump(qapp, lambda: win.policy_btn.isEnabled())
+    assert not win.trial_ok_btn.isEnabled()
+
+    win.policy_btn.click()
+    assert "Loading can_1 (500 steps)" in log_text(win)
+    assert pump(qapp, lambda: "The policy drives the hand" in win.policy_status.text())
+    assert "Stop policy" in win.policy_btn.text() and not win.policy_combo.isEnabled()
+    assert pump(qapp, lambda: not win.teleop_btn.isEnabled())
+    assert win.teleop_btn.text() == "The policy drives the hand (step 8)"
+    assert pump(qapp, lambda: win.session.link.sent[3] == 400)
+    win.trial_ok_btn.click()
+    assert "Try saved as success in" in log_text(win)
+    win.trial_fail_btn.click()
+    assert "2 tries: 1 success, 1 failed (50%)" in win.trials_label.text()
+
+    win.policy_btn.click()
+    assert "Policy stopped; the hand opened." in log_text(win)
+    assert pump(qapp, lambda: "Ready to run" in win.policy_status.text())
+    assert pump(qapp, lambda: win.teleop_btn.isEnabled())
+
+
+def test_a_crashing_policy_shows_its_output(qapp, window, demo_root, monkeypatch):
+    win = window
+    code = "import sys; print('CUDA out of memory', file=sys.stderr); sys.exit(1)"
+    trained_policy(win, demo_root, monkeypatch, code)
+    win.connect_btn.click()
+    start_scene_camera(win)
+    assert pump(qapp, lambda: win.policy_btn.isEnabled())
+    win.policy_btn.click()
+    assert pump(qapp, lambda: "Policy stopped: the policy stopped (exit code 1)" in log_text(win))
+    assert "  CUDA out of memory" in log_text(win)
+    assert pump(qapp, lambda: "Ready to run" in win.policy_status.text())
+
+
+def test_a_policy_that_cannot_run_says_why(qapp, window, demo_root, monkeypatch):
+    win = window
+    win._toggle_policy()  # no policy yet
+    trained_policy(win, demo_root, monkeypatch)
+    win._toggle_policy()
+    assert "Cannot run the policy: connect the hand first." in log_text(win)
+    monkeypatch.setattr(app_module, "find_uv", lambda: None)
+    win._toggle_policy()
+    assert "Running a policy needs uv" in log_text(win)
+    win._end_trial(True)
+    assert "Try saved" not in log_text(win)

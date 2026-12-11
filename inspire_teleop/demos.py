@@ -10,7 +10,7 @@ Each episode is a folder with
 
 Episodes go to `$XDG_DATA_HOME/inspire-hand-teleop/demos` (`~/.local/share/...`) unless
 another folder is chosen; the choice is kept in `settings.json` next to the calibration.
-`scripts/export_lerobot.py` converts episodes to a LeRobot dataset.
+`inspire-teleop export` converts episodes to a LeRobot dataset.
 """
 
 from __future__ import annotations
@@ -50,25 +50,33 @@ def default_demo_dir() -> Path:
     return Path(data) / "inspire-hand-teleop" / "demos"
 
 
+def load_settings(config_dir: Path) -> dict:
+    """The app's choices kept in `settings.json`; empty when missing or damaged."""
+    try:
+        settings = json.loads((config_dir / SETTINGS_FILE).read_text())
+    except OSError, ValueError:
+        return {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def save_setting(config_dir: Path, key: str, value: object) -> None:
+    """Keep one choice, leaving the others in the file as they are."""
+    settings = load_settings(config_dir)
+    settings[key] = value
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / SETTINGS_FILE).write_text(json.dumps(settings, indent=2) + "\n")
+
+
 def load_demo_dir(config_dir: Path) -> Path:
     """The demonstration folder chosen in the app, else the default."""
     try:
-        return Path(json.loads((config_dir / SETTINGS_FILE).read_text())["demo_dir"])
-    except OSError, ValueError, KeyError, TypeError:
+        return Path(load_settings(config_dir)["demo_dir"])
+    except KeyError, TypeError:
         return default_demo_dir()
 
 
 def save_demo_dir(config_dir: Path, folder: Path) -> None:
-    path = config_dir / SETTINGS_FILE
-    try:
-        settings = json.loads(path.read_text())
-        if not isinstance(settings, dict):
-            settings = {}
-    except OSError, ValueError:
-        settings = {}
-    settings["demo_dir"] = str(folder)
-    config_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2) + "\n")
+    save_setting(config_dir, "demo_dir", str(folder))
 
 
 def new_episode_folder(root: Path) -> Path:

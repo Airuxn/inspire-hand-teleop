@@ -209,7 +209,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--calibration", default=str(DEFAULT_CALIBRATION))
 
     p = sub.add_parser("app", help="graphical app (recommended)")
-    p.add_argument("--camera", type=int, default=0)
+    p.add_argument(
+        "--camera", type=int, help="tracking camera number (default: the one chosen last time)"
+    )
     p.add_argument("--calibration", default=str(DEFAULT_CALIBRATION))
     p.set_defaults(func=cmd_app)
 

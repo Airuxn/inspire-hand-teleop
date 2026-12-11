@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import glob
 import math
 import re
 import sys
@@ -50,7 +49,8 @@ from PySide6.QtWidgets import (
 )
 
 from .calibration_flow import STEPS, CalibrationFlow
-from .demos import list_episodes
+from .cameras import CameraInfo, list_cameras, pick
+from .demos import list_episodes, load_settings, save_setting
 from .driver import (
     FINGERS,
     NO_REPLY_HINT,
@@ -61,6 +61,7 @@ from .driver import (
     list_serial_ports,
 )
 from .latency import analyze
+from .policy import DEFAULT_ACTION_STEPS, Model, find_models, trial_counts
 from .routines import SWEEP_SPEEDS, hand_check, step_sweep, write_step_csv
 from .session import CALIBRATION_SAMPLES, Snapshot, TeleopSession
 from .training import DEFAULT_STEPS, Progress, TrainingJob, find_uv, task_counts
@@ -249,15 +250,12 @@ def _dot(color: str) -> str:
     return f"<span style='color:{color}; font-size:14px'>●</span>"
 
 
-def _cameras() -> list[int]:
-    indices = sorted(
-        int(m.group(1)) for d in glob.glob("/dev/video*") if (m := re.search(r"(\d+)$", d))
-    )
-    return indices or [0]
+TRACKING_CAMERA, SCENE_CAMERA = "tracking_camera", "scene_camera"  # keys in settings.json
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, calibration_path: Path, camera_index: int):
+    def __init__(self, calibration_path: Path, camera_index: int | None = None):
+        """`camera_index` picks the tracking camera; None uses the one chosen last time."""
         super().__init__()
         self.setWindowTitle("Inspire Hand Teleop")
         self.resize(1400, 860)
@@ -279,10 +277,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self._build_sidebar())
 
         self._refresh_ports()
-        self.camera_combo.setCurrentText(str(camera_index))
-        others = [i for i in _cameras() if i != camera_index]
-        if others:
-            self.scene_combo.setCurrentText(str(others[0]))
+        self._choose_cameras(camera_index)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(33)
@@ -372,7 +367,7 @@ class MainWindow(QMainWindow):
         box = QGroupBox("2  Camera")
         grid = QGridLayout(box)
         self.camera_combo = QComboBox()
-        self.camera_combo.addItems([str(i) for i in _cameras()])
+        self.camera_combo.setToolTip("The camera that films your hand; remembered by name.")
         self.camera_btn = QPushButton("Start camera")
         self.camera_btn.clicked.connect(self._toggle_camera)
         self.camera_status = QLabel()
@@ -576,7 +571,7 @@ class MainWindow(QMainWindow):
         v.addWidget(hint)
         grid = QGridLayout()
         self.scene_combo = QComboBox()
-        self.scene_combo.addItems([str(i) for i in _cameras()])
+        self.scene_combo.setToolTip("The camera that films the robot hand; remembered by name.")
         self.scene_btn = QPushButton("Start scene camera")
         self.scene_btn.clicked.connect(self._toggle_scene_camera)
         grid.addWidget(QLabel("Scene camera"), 0, 0)
@@ -627,9 +622,8 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(box)
         hint = QLabel(
             "Trains an ACT policy (LeRobot) on the graphics card from the successful episodes "
-            "of one task: first the episodes are exported (about 6 minutes per 100), then "
-            "the training runs. This laptop's RTX 4070 did about 7 steps per second. The first "
-            "run downloads LeRobot and PyTorch (several GB)."
+            "of one task: first the episodes are exported, then the training runs. Needs an "
+            "NVIDIA graphics card. The first run downloads LeRobot and PyTorch (several GB)."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color:{MUTED}")
@@ -680,6 +674,63 @@ class MainWindow(QMainWindow):
         self.train_tail: deque[str] = deque(maxlen=12)
         self._train_stopping = False
         self._count_episodes()
+
+        # 8. run a policy
+        box = QGroupBox("8  Run a policy")
+        v = QVBoxLayout(box)
+        hint = QLabel(
+            "The trained policy drives the hand from the scene camera; the webcam that tracks "
+            "you does nothing. Set up the scene as in the recordings, turn on Gentle grip in "
+            "step 5 to limit the force, hand the object over as you did then, and mark each "
+            "try. Stop opens the hand."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(hint)
+        grid = QGridLayout()
+        self.policy_combo = QComboBox()
+        self.policy_combo.currentIndexChanged.connect(lambda _: self._count_trials())
+        refresh = QPushButton("↻")
+        refresh.setFixedWidth(32)
+        refresh.setToolTip("Look for newly trained policies.")
+        refresh.clicked.connect(self._find_models)
+        grid.addWidget(QLabel("Policy"), 0, 0)
+        grid.addWidget(self.policy_combo, 0, 1)
+        grid.addWidget(refresh, 0, 2)
+        self.policy_steps = QSpinBox()
+        self.policy_steps.setRange(1, 100)
+        self.policy_steps.setValue(DEFAULT_ACTION_STEPS)
+        self.policy_steps.setSuffix(" frames")
+        self.policy_steps.setToolTip(
+            "ACT plans 100 actions (3.3 s) at once. It looks at the camera again after this "
+            "many: 10 is every third of a second, fewer reacts faster."
+        )
+        grid.addWidget(QLabel("Look again every"), 1, 0)
+        grid.addWidget(self.policy_steps, 1, 1, 1, 2)
+        v.addLayout(grid)
+        self.policy_btn = QPushButton("▶  Run policy")
+        self.policy_btn.setMinimumHeight(40)
+        self.policy_btn.clicked.connect(self._toggle_policy)
+        v.addWidget(self.policy_btn)
+        row = QHBoxLayout()
+        self.trial_ok_btn = QPushButton("Try: success")
+        self.trial_fail_btn = QPushButton("Try: failed")
+        self.trial_ok_btn.setToolTip("Saves the result; the next try starts.")
+        self.trial_fail_btn.setToolTip("Saves the result; the next try starts.")
+        self.trial_ok_btn.clicked.connect(lambda: self._end_trial(True))
+        self.trial_fail_btn.clicked.connect(lambda: self._end_trial(False))
+        row.addWidget(self.trial_ok_btn)
+        row.addWidget(self.trial_fail_btn)
+        v.addLayout(row)
+        self.policy_status = QLabel()
+        self.policy_status.setWordWrap(True)
+        v.addWidget(self.policy_status)
+        self.trials_label = QLabel()
+        self.trials_label.setWordWrap(True)
+        self.trials_label.setStyleSheet(f"color:{MUTED}")
+        v.addWidget(self.trials_label)
+        col.addWidget(box)
+        self._find_models()
 
         # status + log
         self.stats = QLabel()
@@ -771,29 +822,53 @@ class MainWindow(QMainWindow):
             self.session.stop_camera()
             self.log("Camera stopped.")
             return
-        index = int(self.camera_combo.currentText())
+        camera: CameraInfo = self.camera_combo.currentData()
         try:
-            self.session.start_camera(index)
+            self.session.start_camera(camera.index)
         except RuntimeError as exc:
             self.log(f"Camera error: {exc}")
             return
-        self.log(f"Camera {index} started.")
+        save_setting(self._config_dir, TRACKING_CAMERA, camera.key)
+        self.log(f"Camera {camera.label} started.")
 
     def _toggle_scene_camera(self) -> None:
         if self.session.scene_camera is not None:
             self.session.stop_scene_camera()
             self.log("Scene camera stopped.")
             return
-        index = int(self.scene_combo.currentText())
-        if self.session.camera is not None and index == int(self.camera_combo.currentText()):
-            self.log(f"Camera {index} already tracks your hand; pick the other camera.")
+        camera: CameraInfo = self.scene_combo.currentData()
+        tracking: CameraInfo = self.camera_combo.currentData()
+        if self.session.camera is not None and camera.index == tracking.index:
+            self.log(f"{camera.label} already tracks your hand; pick the other camera.")
             return
         try:
-            self.session.start_scene_camera(index)
+            self.session.start_scene_camera(camera.index, camera.label)
         except RuntimeError as exc:
             self.log(f"Scene camera error: {exc}")
             return
-        self.log(f"Scene camera {index} started.")
+        save_setting(self._config_dir, SCENE_CAMERA, camera.key)
+        self.log(f"Scene camera {camera.label} started.")
+
+    @property
+    def _config_dir(self) -> Path:
+        return self.session.calibration_path.parent
+
+    def _choose_cameras(self, tracking_index: int | None) -> None:
+        """Fill both camera lists and select the cameras chosen last time, by name."""
+        cameras = list_cameras()
+        for combo in (self.camera_combo, self.scene_combo):
+            combo.clear()
+            for camera in cameras:
+                combo.addItem(camera.label, camera)
+        settings = load_settings(self._config_dir)
+        tracking = next((c for c in cameras if c.index == tracking_index), None)
+        tracking = tracking or pick(cameras, settings.get(TRACKING_CAMERA))
+        scene = pick(
+            cameras, settings.get(SCENE_CAMERA), avoid=tracking.index if tracking else None
+        )
+        for combo, camera in ((self.camera_combo, tracking), (self.scene_combo, scene)):
+            if camera is not None:
+                combo.setCurrentIndex(cameras.index(camera))
 
     def _start_episode(self) -> None:
         folder = self.session.start_episode(self.task_edit.text())
@@ -900,6 +975,7 @@ class MainWindow(QMainWindow):
             return
         else:
             self.log(f"Training finished. The policy is in {job.model}")
+            self._find_models()
         self.train_phase = ""
 
     def _training_error(self, error: QProcess.ProcessError) -> None:
@@ -945,6 +1021,92 @@ class MainWindow(QMainWindow):
         else:
             text = f"{_dot(MUTED)} Ready to train"
         self.train_status.setText(text)
+
+    # policy -----------------------------------------------------------------
+
+    def _find_models(self) -> None:
+        current = self.policy_combo.currentData()
+        self.policy_combo.blockSignals(True)
+        self.policy_combo.clear()
+        for model in find_models():
+            self.policy_combo.addItem(model.label, model)
+            if current is not None and model.path == current.path:
+                self.policy_combo.setCurrentIndex(self.policy_combo.count() - 1)
+        self.policy_combo.blockSignals(False)
+        self._count_trials()
+
+    def _count_trials(self) -> None:
+        model: Model | None = self.policy_combo.currentData()
+        if model is None:
+            self.trials_label.setText("No trained policy yet: train one in step 7.")
+            return
+        ok, failed = trial_counts(model)
+        n = ok + failed
+        rate = f" ({ok / n:.0%})" if n else ""
+        self.trials_label.setText(
+            f"{n} tries: {ok} success, {failed} failed{rate} · saved in {model.evaluation}"
+        )
+
+    def _toggle_policy(self) -> None:
+        if self.session.policy is not None:
+            self.session.stop_policy()
+            self.log("Policy stopped; the hand opened.")
+            return
+        model: Model | None = self.policy_combo.currentData()
+        if model is None:
+            return
+        uv = find_uv()
+        if uv is None:
+            self.log("Running a policy needs uv; install it from https://docs.astral.sh/uv/")
+            return
+        reason = self.session.start_policy(model, uv, self.policy_steps.value())
+        if reason:
+            self.log(f"Cannot run the policy: {reason}.")
+            return
+        self.log(f"Loading {model.label}; the hand opens and waits for the policy.")
+
+    def _end_trial(self, success: bool) -> None:
+        path = self.session.end_trial(success)
+        if path is not None:
+            self.log(f"Try saved as {'success' if success else 'failed'} in {path}")
+            self._count_trials()
+
+    def _update_policy(self, snap: Snapshot) -> None:
+        running = bool(snap.policy)
+        has_model = self.policy_combo.count() > 0
+        can_run = snap.connected and snap.scene_on and not snap.busy and not snap.recording
+        self.policy_btn.setEnabled(running or (can_run and has_model))
+        self.policy_combo.setEnabled(not running)
+        self.policy_steps.setEnabled(not running)
+        for b in (self.trial_ok_btn, self.trial_fail_btn):
+            b.setEnabled(snap.policy == "running")
+        style = "font-size:14px; font-weight:bold;"
+        if running:
+            self.policy_btn.setText("■  Stop policy (opens the hand)")
+            style += "background:#b3412f;"
+        else:
+            self.policy_btn.setText("▶  Run policy")
+            if can_run and has_model:
+                style += "background:#2e7d46;"
+        self.policy_btn.setStyleSheet(style)
+        if snap.policy == "loading":
+            text = f"{_dot('#ffaa00')} Loading the policy on the graphics card…"
+        elif snap.policy == "running":
+            ms = "–" if math.isnan(snap.policy_ms) else f"{snap.policy_ms:.0f}"
+            text = (
+                f"{_dot('#e65046')} The policy drives the hand · try {snap.trial_seconds:.0f} s"
+                f" · peak force {snap.trial_peak:.0f} g · {snap.policy_steps} actions · "
+                f"slowest reply {ms} ms"
+            )
+        elif not has_model:
+            text = f"{_dot(MUTED)} Train a policy first (step 7)"
+        elif not snap.connected:
+            text = f"{_dot(MUTED)} Connect the hand first"
+        elif not snap.scene_on:
+            text = f"{_dot(MUTED)} Start the scene camera (step 6)"
+        else:
+            text = f"{_dot('#50dc64')} Ready to run"
+        self.policy_status.setText(text)
 
     def _hand_test(self) -> None:
         self.log("Hand test started. Keep the hand clear.")
@@ -1143,6 +1305,14 @@ class MainWindow(QMainWindow):
             self.log(f"Recording stopped: {self.session.episode_ended}")
             self.session.episode_ended = ""
             self._count_episodes()
+        if self.session.policy_ended:
+            self.log(f"Policy stopped: {self.session.policy_ended}. The hand opened.")
+            if self.session.policy_log:
+                self.log("Last output of the policy:")
+            for line in self.session.policy_log:
+                self.log(f"  {line[-160:]}")
+            self.session.policy_ended = ""
+            self._count_trials()
         if snap.recording_error and not self._last_snapshot.recording_error:
             self.log(f"Recording error: {snap.recording_error}")
         was_logging = self._last_snapshot.logging_to
@@ -1233,11 +1403,15 @@ class MainWindow(QMainWindow):
             btn.setEnabled(connected and not busy)
 
         self._update_calibration_flow(snap)
-        can_teleop = connected and snap.camera_on and not busy and not self.flow.active
+        can_teleop = (
+            connected and snap.camera_on and not busy and not self.flow.active and not snap.policy
+        )
         self.teleop_btn.setEnabled(can_teleop)
         style = "font-size:15px; font-weight:bold;"
         if busy:
             self.teleop_btn.setText(f"Busy: {snap.busy}…")
+        elif snap.policy:
+            self.teleop_btn.setText("The policy drives the hand (step 8)")
         elif snap.teleop_on:
             self.teleop_btn.setText("⏸  Pause teleoperation")
             style += "background:#b3412f;"
@@ -1258,6 +1432,7 @@ class MainWindow(QMainWindow):
 
         self._update_recording(snap)
         self._update_training()
+        self._update_policy(snap)
 
         def fmt(v: float) -> str:
             return "   –" if np.isnan(v) else f"{v:5.1f}"
@@ -1352,7 +1527,7 @@ def _report_unhandled(exc_type, exc, tb) -> None:
     QMessageBox.critical(None, "Inspire Hand Teleop", f"{exc}\n\nDetails in {CRASH_LOG}")
 
 
-def run_app(calibration_path: Path, camera_index: int = 0) -> None:
+def run_app(calibration_path: Path, camera_index: int | None = None) -> None:
     QApplication.setApplicationName("inspire-hand-teleop")
     QApplication.setDesktopFileName("inspire-hand-teleop")
     existing = QApplication.instance()

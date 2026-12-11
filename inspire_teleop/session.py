@@ -22,6 +22,7 @@ from .grasp import GripLimiter
 from .latency import LatencyRecorder
 from .link import HandLink
 from .pinch import PinchAssist, is_pinch, measure
+from .policy import Model, PolicyRunner, policy_command, record_trial
 from .retarget import Calibration, features
 from .shadow import ShadowHand
 from .tracking import Camera, HandObservation, HandTracker, draw_hand
@@ -109,6 +110,11 @@ class Snapshot:
     episode_frames: int = 0
     episode_seconds: float = 0.0
     recording_error: str = ""
+    policy: str = ""  # "" (off), "loading" or "running"
+    policy_steps: int = 0
+    policy_ms: float = float("nan")
+    trial_seconds: float = 0.0
+    trial_peak: float = 0.0  # highest finger force in this trial, g
 
 
 def _close_quietly(hand: InspireHand) -> None:
@@ -149,6 +155,13 @@ class TeleopSession:
         self.demo_dir = load_demo_dir(calibration_path.parent)
         self.episode: EpisodeRecorder | None = None
         self.episode_ended = ""  # set when an episode is stopped by something other than the user
+        self.policy: PolicyRunner | None = None
+        self.policy_model: Model | None = None
+        self.policy_action_steps = 0
+        self.policy_ended = ""  # set when the policy is stopped by something other than the user
+        self.policy_log: list[str] = []  # the policy's last output lines when it was stopped
+        self._trial_start = 0.0
+        self._trial_peak = 0.0
         self._scene_frame: np.ndarray | None = None
         self._scene_seq = 0
         self.tracker: HandTracker | None = None
@@ -192,14 +205,15 @@ class TeleopSession:
             camera.close()
         self.filter.reset()
 
-    def start_scene_camera(self, index: int) -> None:
+    def start_scene_camera(self, index: int, name: str = "") -> None:
         """The camera that films the robot hand and the object for demonstrations."""
         self.stop_scene_camera()
         self.scene_camera = Camera(index)
-        self.scene_camera_name = f"camera {index}"
+        self.scene_camera_name = name or f"camera {index}"
 
     def stop_scene_camera(self) -> None:
         self.stop_episode(False, "scene camera stopped")
+        self.stop_policy("scene camera stopped")
         camera, self.scene_camera = self.scene_camera, None
         self._scene_frame, self._scene_seq = None, 0
         if camera is not None:
@@ -244,6 +258,82 @@ class TeleopSession:
         if folder is not None and note:
             self.episode_ended = f"{folder.name} saved as failed ({note})"
         return folder
+
+    # policy ---------------------------------------------------------------
+
+    def start_policy(self, model: Model, uv: str, action_steps: int) -> str:
+        """Let `model` drive the hand from the scene camera; returns why it cannot, or ""."""
+        if self.policy is not None:
+            return "a policy is already running"
+        if self.hand is None or self.link is None:
+            return "connect the hand first"
+        if self.scene_camera is None:
+            return "start the scene camera first"
+        if self.busy or self.episode is not None:
+            return "wait for the running test or episode to finish"
+        self.set_teleop(False)
+        link = self.link
+
+        def state() -> np.ndarray:
+            return np.concatenate([link.actual, link.forces])
+
+        link.read_always = True
+        link.submit(np.full(NUM_DOF, 1000.0), time.monotonic())  # trials start open
+        link.enabled = True
+        self.policy_model, self.policy_action_steps = model, action_steps
+        self.policy = PolicyRunner(
+            policy_command(uv, model.path, action_steps),
+            self.scene_camera,
+            state,
+            lambda action: link.submit(action, time.monotonic()),
+        )
+        self._start_trial()
+        self.policy.start()
+        return ""
+
+    def end_trial(self, success: bool) -> Path | None:
+        """Record the trial's outcome and start the next one."""
+        policy, model = self.policy, self.policy_model
+        if policy is None or model is None or not policy.ready:
+            return None
+        path = record_trial(
+            model,
+            "success" if success else "failed",
+            time.monotonic() - self._trial_start,
+            self._trial_peak,
+            action_steps=self.policy_action_steps,
+            gentle_grip_g=f"{self.grip.grams:.0f}" if self.grip.enabled else "",
+        )
+        policy.new_trial()
+        self._start_trial()
+        return path
+
+    def _start_trial(self) -> None:
+        self._trial_start, self._trial_peak = time.monotonic(), 0.0
+
+    def stop_policy(self, note: str = "") -> None:
+        """Stop the policy and open the hand."""
+        policy, self.policy = self.policy, None
+        if policy is None:
+            return
+        policy.stop()
+        if note:
+            self.policy_log = list(policy.tail)
+            self.policy_ended = note
+        link, hand = self.link, self.hand
+        if link is None or hand is None or link.lost:  # the hand holds its last pose
+            return
+        link.enabled = False
+        link.read_always = False
+        try:
+            hand.open_all()
+        except ModbusError, OSError:
+            pass
+
+    def _check_policy(self) -> None:
+        policy = self.policy
+        if policy is not None and policy.error:
+            self.stop_policy(policy.error)
 
     # hand -----------------------------------------------------------------
 
@@ -291,6 +381,7 @@ class TeleopSession:
 
     def disconnect(self) -> None:
         self.stop_episode(False, "hand disconnected")
+        self.stop_policy("hand disconnected")
         self.teleop_on = False
         self._end_auto_log()
         self.connection_lost = ""
@@ -312,6 +403,7 @@ class TeleopSession:
         if link is None or not link.lost:
             return
         self.stop_episode(False, f"connection lost: {link.lost}")
+        self.stop_policy(f"connection lost: {link.lost}")
         self.teleop_on = False
         self._end_auto_log()
         self.link = None
@@ -330,7 +422,7 @@ class TeleopSession:
             self.hand.set_forces(force)
 
     def set_teleop(self, on: bool) -> None:
-        if on and (self.hand is None or self.busy):
+        if on and (self.hand is None or self.busy or self.policy is not None):
             return
         if on and not self.teleop_on:
             self._start_auto_log()
@@ -381,6 +473,7 @@ class TeleopSession:
         return recorder
 
     def open_hand(self) -> None:
+        self.stop_policy()
         self.set_teleop(False)
         if self.hand is not None:
             self.hand.open_all()
@@ -398,7 +491,7 @@ class TeleopSession:
         on_done: Callable[[Exception | None], None] = lambda exc: None,
     ) -> None:
         """Run a blocking hardware routine (e.g. finger test) on its own thread."""
-        if self.hand is None or self.busy:
+        if self.hand is None or self.busy or self.policy is not None:
             return
         self.set_teleop(False)
         self.busy = name
@@ -495,6 +588,7 @@ class TeleopSession:
         seq, fps, last_t = 0, 0.0, time.monotonic()
         while self._running:
             self._check_link()
+            self._check_policy()
             camera, tracker = self.camera, self.tracker
             frame, obs = None, None
             if camera is not None and tracker is not None:
@@ -582,6 +676,17 @@ class TeleopSession:
             snap.recording = str(episode.folder)
             snap.episode_frames, snap.episode_seconds = episode.frames, episode.seconds
             snap.recording_error = episode.error
+        policy = self.policy
+        if policy is not None:
+            snap.policy = "running" if policy.ready else "loading"
+            snap.policy_steps, snap.policy_ms = policy.steps, policy.inference_ms
+            if link is not None and policy.ready:
+                peak = np.nan_to_num(link.forces[:4]).max(initial=0.0)
+                self._trial_peak = max(self._trial_peak, float(peak))
+            else:
+                self._start_trial()
+            snap.trial_seconds = time.monotonic() - self._trial_start
+            snap.trial_peak = self._trial_peak
         if link is not None:
             snap.actual, snap.forces = link.actual.copy(), link.forces.copy()
             snap.contact, snap.grasping = link.grasp.contact.copy(), link.grasp.grasping
@@ -596,6 +701,7 @@ class TeleopSession:
     def close(self) -> None:
         self._running = False
         self._worker.join(timeout=1.0)
+        self.stop_policy()
         self.disconnect()
         self.stop_camera()
         self.stop_scene_camera()
