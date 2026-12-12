@@ -502,9 +502,12 @@ for dependency and GitHub Actions updates.
 - [x] Red Bull policy on the physical hand: 25 of 33 tries succeeded (76%); success dropped
       from 89% (first 19 tries) to 57% (last 14) while the camera position shifted and the
       can got dented
-- [ ] RL grasping in simulation, transferred to the physical hand. In progress: the can
-      handover trains on the GPU, 19% held after 5 million steps
-      ([details](docs/twin.md#training-on-the-gpu))
+- [x] RL grasping in simulation: the can handover trains on the GPU as a pinch from a ready
+      pose; after 5 million steps the policy holds 83 of 87 test handovers (80 on the CPU
+      twin), dropping none ([details](docs/twin.md#training-on-the-gpu))
+- [ ] RL grasp on the physical hand: a policy that works from the hand's own readings and a
+      signal that the can is in the palm
+- [ ] Fine-tune and polish the whole app (not started)
 
 ---
 

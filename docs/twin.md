@@ -226,33 +226,57 @@ the outcome depends mostly on height and on the tilt about x (24 episodes per ce
 
 So the thumb gets under the can best at 176–186 mm, tilted −5° to +10° about x.
 
-**Task.** `HandoverTask` samples per episode a wider range than that: the placement (x 30–50,
-y −45 to 5, z 160–196 mm, tilted ±15° about x and ±20° about z), the approach (50–120 mm in
-front, up to 50 mm to either side, 20 mm below to 60 mm above), when the can arrives
-(0.3–0.6 s) and is released (1.2–1.8 s), the stall torque and gram scale (±30 %) and the can's
-friction (0.5–1.0, not measured). Not every sample can be grasped by this hand, so only those
-that one of six scripted grips holds are used (`feasible`: thumb at 300, 500, 700 or 1000 while
-the can comes, fully in 0.2 s after it arrives, then everything closes at speed 1000 or 300);
-on the CPU twin that is 2963 of 4000 training and 93 of 130 evaluation handovers.
+**Pinch from the ready pose.** The RH56 grips between thumb and index finger; the other
+fingers only add grip. Every handover follows the same order, enforced by the task whatever
+the policy sends:
+
+1. The hand waits in the ready pose: fingers and thumb bend fully open, thumb_rotate at 36,
+   which puts the thumb pad under the index finger, 112 mm from the index pad (the can is
+   53 mm across). Turning the thumb in while the can came swept it along the can's axis until
+   the thumb tip pushed on the end face.
+2. Nothing closes until the can lies in the palm (the holder's approach has ended). A policy
+   asking to close from the first step keeps every finger at 991 or more until then.
+3. Thumb and index close. Little, ring and middle stay open until both hold the can with the
+   thumb under it (`pinched`); the scripted grip gets there a median 0.48 s after arrival.
+4. The other fingers close for extra grip.
+
+thumb_rotate stays at 36 throughout (`lock_rotate`); in a trial without the lock the policy
+turned the thumb out to about 470. The thumb counts as under the can (`thumb_under`) when
+most of its contact force is on the curved side (contact normal within 60° of the can's
+radius) and it presses from the other side than the index finger. Force and angles alone
+also passed a thumb tip pushing on the end face: in 85 of 86 held test handovers of the
+first long run (0.15.0 task), which closed a median 0.32 s before the can arrived, 78 mm
+short of it.
+
+![Three handovers, a policy asking to close from the start: 0.15 s before arrival, at arrival, pinched, held](images/twin_pinch.png)
+
+**Task.** `HandoverTask` samples per episode a wider range than the table above: the placement
+(x 30–50, y −45 to 5, z 160–196 mm, tilted ±15° about x and ±20° about z), the approach
+(50–120 mm in front, up to 50 mm to either side, 40–90 mm above, into the gap between the ready
+thumb and the fingers), when the can arrives (0.3–0.6 s) and is released (1.2–1.8 s), the stall
+torque and gram scale (±30 %) and the can's friction (0.5–1.0, not measured). From 20 mm below
+to 60 mm above, the can hit the ready thumb in 45 of 130 handovers; from 40–90 mm above, in 19.
+A handover is used only when nothing on the ready hand touches the can before it arrives and
+one of three scripted pinch grips holds it (`feasible`: steps 1–4 above at speed 1000, 300 or
+600): 88 of 130 evaluation handovers on the CPU twin.
 
 The policy sees 34 values at 30 Hz: what the hand reports (angles, forces, its last targets),
 and what the simulation knows about the can (its position relative to the palm, axis and
 velocity, each finger pad's distance to it, whether it has been released, the time). A grasp
-needs all four fingers and the thumb above 150 g, the thumb bent (below 900) and rotated in
-(below 400; demonstrations 36). In the twin, index and middle alone keep the can pressed against
-the palm in 30 of 30 episodes; that does not count as a grasp. Reward per step: 0.2 × how close
-the pads are to the can, 0.6 × the share of the seven grasp parts met once the can has arrived,
-+1 while the released can stays within 30 mm in a grasp, −0.2 per 1000 g of bending-actuator
-force, −0.5 × the squared target change (per 1000), −50 for a drop.
+needs the thumb under the can, bent (below 900) and rotated in (below 400), the index finger
+and at least one other finger, each above 150 g. With the pinch first, the little finger
+often stays clear of a can the index already holds: requiring all four fingers, the
+scripted grip held 76 of 130 handovers, against 88 now. Reward per step once the can has
+arrived: 0.2 × how close the pads are to the can, 0.6 × the share of the eight grasp parts
+met; +1 while the released can stays within 30 mm in a grasp, −0.2 per 1000 g of
+bending-actuator force, −0.5 × the squared target change (per 1000), −50 for a drop.
 
 ```bash
 uv run scripts/train_handover.py --steps 5000000   # PPO (Stable-Baselines3), 16 CPU simulations
 ```
 
-On the CPU (850 steps/s) PPO did not learn the full grasp: after 5 million steps it held the
-can in 0 of 93 evaluation handovers (the scripted grip with the first of the six settings: 67 %).
-Earlier, narrower versions of the task reached 52–78 %, the 78 % by holding the can with a
-straight thumb under it, which the thumb rules now exclude.
+On the CPU (850 steps/s), with the 0.15.0 task, PPO did not learn the full grasp: after
+5 million steps it held the can in 0 of 93 evaluation handovers.
 
 ## Training on the GPU
 
@@ -278,14 +302,14 @@ contact force readings rewritten in torch. Measured on an RTX 4070 Laptop (8 GB)
 34 values as `HandoverTask`, so a policy trained on the GPU is evaluated on the CPU twin too.
 What the trainer adds:
 
-- **Target grasp per handover.** A GPU pass of the six scripted grips decides which handovers
-  can be held (3143 of 4000 for training, 103 of 130 for evaluation) and records the finger
-  angles of the grip that held each one. After arrival the policy earns 0.4 × how close each
+- **Target grasp per handover.** A GPU pass of the three scripted pinch grips decides which
+  handovers can be held (2427 of 4000 for training, 87 of 130 for evaluation; the CPU and GPU
+  twins agree on 123 of the 130) and records the finger angles of the grip that held each one. After arrival the policy earns 0.4 × how close each
   bending actuator is to that angle, counted only while it presses on the can; how and when it
   gets there is its own choice.
 - **Force penalty above 1000 g per actuator only.** On the whole grip it cost the scripted grip
   48 per episode against 34 for holding the can, and the policy stopped its fingers at the can
-  without force. Episode return of fixed behaviours with the final reward (256 handovers):
+  without force. Episode return of fixed behaviours with the 0.15.0 reward (256 handovers):
   open hand −50, fingers at the target angles without pressing −18, squeezing with the thumb out
   −28, everything closed at once −27, the scripted grip 86.
 - **Asymmetric critic.** The value function also sees the arrival and release times, the
@@ -308,10 +332,16 @@ the computer kept awake, shows each test result as it comes in, and plays a fini
 viewer. Runs are written to `~/.local/share/inspire-hand-teleop/rl/grasp_<time>/`.
 
 PPO is written in the script (clipped objective, GAE, adaptive step size on the KL divergence).
-A 5-million-step run (28 iterations, 2100–3500 steps/s) went from 4 % held on the 103
-evaluation handovers at 1.6 million steps to 19 % at the end (drops from 89 % to 43 %), still
-rising when it stopped; the same policy on
-the CPU twin holds 18 % and drops 40 %. A long run has not been done yet.
+With the pinch from the ready pose, a 5-million-step run (28 iterations, 3330–3570 steps/s,
+25 minutes) held the can in 90 % of the 87 evaluation handovers at 0.7 million steps and
+95–98 % from 1.5 million on, with no drops after 1.5 million; at the end it holds 83 of 87
+on the GPU twin and 80 of 87 on the CPU twin, dropping none. With the 0.15.0 task, a
+5-million-step run held 19 %, and a long run stopped at 83 million steps held 88 % of 103
+handovers, with the thumb on the can's end face in 85 of its 86 holds.
+
+The policy sees where the can is, which only the simulation knows, so it does not run on the
+physical hand. A policy for the hand has to work from the hand's own readings and a signal
+that the can is in the palm.
 
 A system suspend while the GPU is in use ended in a GPU fault that needed a reboot (NVIDIA Xid
 31, twice); start long runs with `systemd-inhibit --what=sleep:idle:handle-lid-switch`.

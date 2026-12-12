@@ -46,6 +46,8 @@ def test_closing_on_the_can_matches_the_cpu_twin():
         gpu.step(0.01)
     assert np.abs(gpu.angles[0].cpu().numpy() - cpu.angles).max() < 15
     assert np.abs(gpu.forces[0].cpu().numpy() - cpu.forces).max() < 100
+    # turning in from open, the thumb ends on the can's end face (test_handover.py)
+    assert not cpu.thumb_under() and not gpu.thumb_under().any()
 
 
 def test_geometry_matches_the_cpu_twin():
@@ -87,3 +89,25 @@ def test_scripted_grip_holds_most_handovers():
     for _ in range(task.steps):
         *_, info = task.step(scripted_actions(task, 500))
     assert info["success"].float().mean() > 0.3
+    assert bool(info["under"][info["success"]].all())
+
+
+def test_the_hand_waits_open_and_pinches_before_the_other_fingers_close_on_the_gpu():
+    seeds = list(range(1_000_000, 1_000_008))
+    task = BatchTask(8)
+    task.reset(seeds)
+    closed = torch.full((8, 6), -1.0, device=DEV)  # asks to close from the start
+    early_min, others_min = 1000.0, 1000.0
+    for _ in range(task.steps // 2):
+        was_pinched = task.pinched.clone()
+        task.step(closed)
+        angles, early = task.sim.angles, task.sim.time.float() < task.sim.arrive
+        if early.any():
+            early_min = min(early_min, float(angles[early][:, :5].min()))
+        waiting = ~early & ~was_pinched
+        if waiting.any():
+            others_min = min(others_min, float(angles[waiting][:, :3].min()))
+        assert bool((angles[:, 5] < 40).all())
+    # the open fingers settle at about 992 (the motors' bias)
+    assert early_min > 980 and others_min > 980
+    assert bool(task.pinched.any())

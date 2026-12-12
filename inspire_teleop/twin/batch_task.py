@@ -65,6 +65,8 @@ class BatchTask:
         self.release_t = torch.zeros(n, **f32)
         self.scales = torch.zeros((n, 3), **f32)
         self.dropped = torch.zeros(n, dtype=torch.bool, device=device)
+        self.touched_early = torch.zeros(n, dtype=torch.bool, device=device)
+        self.pinched = torch.zeros(n, dtype=torch.bool, device=device)
         self.peak = torch.zeros(n, **f32)
         self.drop_scale = 1.0
 
@@ -94,10 +96,13 @@ class BatchTask:
             scales[:, 0],
             scales[:, 1],
             scales[:, 2],
+            start=c.ready,
         )
         self.scales = scales
         self.release_t = t([e.release for e in eps])
-        self.targets.fill_(1000.0)
+        self.targets[:] = torch.tensor(c.ready, device=self.device)
+        self.touched_early.zero_()
+        self.pinched.zero_()
         self.pose = poses if poses is not None else torch.full_like(self.targets, np.nan)
         self.dropped.zero_()
         self.peak.zero_()
@@ -146,6 +151,16 @@ class BatchTask:
         torch, c, g, s = self._torch, self.config, self.grasp, self.sim
         previous = self.targets
         self.targets = (action.clamp(-1, 1) + 1) * 500.0
+        if c.lock_rotate:
+            self.targets[:, 5] = c.ready[5]
+        if c.open_until_arrival:
+            coming = (s.time.float() < s.arrive)[:, None]
+            ready = torch.tensor(c.ready[:5], device=self.device)
+            self.targets[:, :5] = torch.where(coming, ready, self.targets[:, :5])
+        if c.others_after_pinch:
+            ready = torch.tensor(c.ready[:3], device=self.device)
+            waiting = ~self.pinched[:, None]
+            self.targets[:, :3] = torch.where(waiting, ready, self.targets[:, :3])
         s.command(self.targets, torch.full_like(self.targets, float(c.speed)))
         s.step(self._substeps * s.dt)
         s.release(s.time.float() >= self.release_t)
@@ -153,16 +168,21 @@ class BatchTask:
         grip = forces[:, BENDING].clamp_min(0).sum(1)
         self.peak = torch.maximum(self.peak, grip)
         touching = forces > c.grasp_g
+        early = s.time.float() < s.arrive
+        self.touched_early |= early & touching[:, BENDING].any(1)
         bent = angles[:, 4] < c.thumb_bent
         rotated = angles[:, 5] < c.thumb_in
-        thumb = touching[:, 4] & bent & rotated
-        grasp = thumb & (touching[:, :4].sum(1) >= c.grasp_fingers)
+        under = s.thumb_under()
+        self.pinched |= touching[:, 3] & touching[:, 4] & under
+        thumb = touching[:, 4] & bent & rotated & under
+        grasp = thumb & touching[:, 3] & (touching[:, :4].sum(1) >= c.grasp_fingers)
         dropped = s.drop > c.drop_limit
         closeness = (1.0 - torch.tanh(s.pad_distances() / c.reach_scale)).mean(1)
-        reward = c.reach_reward * closeness
         after = (s.time.float() >= s.arrive).float()
-        parts = torch.cat([touching[:, BENDING], bent[:, None], rotated[:, None]], 1)
-        reward += after * c.grasp_reward * parts.float().mean(1)
+        parts = torch.cat(
+            [touching[:, BENDING], bent[:, None], rotated[:, None], under[:, None]], 1
+        )
+        reward = after * (c.reach_reward * closeness + c.grasp_reward * parts.float().mean(1))
         if not torch.isnan(self.pose).any():
             close = torch.exp(-(angles - self.pose).abs() / g.mimic_scale)[:, BENDING]
             reward += after * g.mimic_reward * (close * touching[:, BENDING]).mean(1)
@@ -180,6 +200,9 @@ class BatchTask:
         info = {
             "held": held,
             "grasp": grasp,
+            "under": under,
+            "fits": ~self.touched_early,
+            "pinched": self.pinched.clone(),
             "newly_dropped": newly,
             "end": end,
             "success": held & ~self.dropped,
@@ -190,12 +213,12 @@ class BatchTask:
 def scripted_actions(task: BatchTask, pre_rotate: float) -> Any:
     """`handover.scripted_targets` for every world, as actions in [-1, 1]."""
     torch, s = task._torch, task.sim
-    t = s.time.float()
-    before = (t < s.arrive)[:, None]
-    early = before | (t < s.arrive + 0.2)[:, None]
-    targets = torch.zeros((task.n, NUM_DOF), device=task.device)
-    targets[:, :5] = torch.where(early, 1000.0, 0.0)
-    targets[:, 5] = torch.where(before[:, 0], float(pre_rotate), 36.0)
+    waiting = (s.time.float() < s.arrive + 0.2)[:, None]
+    ready = torch.tensor([*task.config.ready[:5], pre_rotate], device=task.device)
+    pinch = torch.tensor([1000.0] * 3 + [0.0, 0.0, pre_rotate], device=task.device)
+    closed = torch.tensor([0.0] * 5 + [pre_rotate], device=task.device)
+    targets = torch.where(task.pinched[:, None], closed, pinch)
+    targets = torch.where(waiting, ready, targets)
     return targets / 500.0 - 1.0
 
 
@@ -217,7 +240,7 @@ def scripted_outcomes(task: BatchTask, seeds: Sequence[int]) -> tuple[np.ndarray
                 info: dict[str, Any] = {}
                 for _ in range(task.steps):
                     *_, info = task.step(scripted_actions(task, pre_rotate))
-                held = info["success"][: len(idx)].cpu().numpy()
+                held = (info["success"] & info["fits"])[: len(idx)].cpu().numpy()
                 angles = task.sim.angles[: len(idx)].cpu().numpy()
                 ok[idx[held]] = True
                 poses[idx[held]] = angles[held]

@@ -27,10 +27,15 @@ from .handover import (
     HOLD_STIFFNESS,
     HOLD_TORQUE,
     HOLD_TURN_RATE,
+    OPEN,
     PADS,
+    SIDE_NORMAL,
     STALL_NM,
+    THUMB_SIDE_SHARE,
     build_model,
     can_inertia,
+    geom_fingers,
+    hand_qpos,
     transmission,
 )
 from .motor import MotorParams, load_params
@@ -112,6 +117,7 @@ class BatchHandover:
         self._efc = {
             "geom": t(self.d.contact.geom),
             "pos": t(self.d.contact.pos),
+            "frame": t(self.d.contact.frame),
             "world": t(self.d.contact.worldid),
             "nacon": t(self.d.nacon),
         }
@@ -151,6 +157,7 @@ class BatchHandover:
                 body = m.body_parentid[body]
         self._moves = torch.tensor(moves, device=device)
         self._geom_body = torch.tensor(m.geom_bodyid, device=device)
+        self._finger = torch.tensor(geom_fingers(m), device=device)
 
         p = params if params is not None else load_params()
         self._p = {
@@ -195,14 +202,19 @@ class BatchHandover:
         stall_scale: Any,
         grams_scale: Any,
         friction: Any,
+        start: Sequence[float] = OPEN,
     ) -> None:
         """Reset the worlds in `mask` (bool, nworld); the other arguments have one row per world
-        in `mask`. Open hand; the holder brings the can from `can_pos + approach` to `can_pos`,
-        arriving at `arrive` seconds."""
+        in `mask`. The hand in `start` (hand units); the holder brings the can from
+        `can_pos + approach` to `can_pos`, arriving at `arrive` seconds."""
         torch = self._torch
         self._reset_mask.copy_(mask)
         self._mjw.reset_data(self.m, self.d, reset=self._reset_wp)
         idx = mask.nonzero().squeeze(1)
+        start_t = torch.tensor(start, device=self.device, dtype=torch.float32)
+        self.qpos[idx] += torch.tensor(
+            hand_qpos(self.mjm, start), device=self.device, dtype=self.qpos.dtype
+        )
         quat = can_quat / can_quat.norm(dim=-1, keepdim=True)
         self.goal[idx] = can_pos
         self.start[idx] = can_pos + approach
@@ -213,8 +225,9 @@ class BatchHandover:
         self.friction[idx, self.can_geom, 0] = friction
         self.stall_nm[idx, 0] = STALL_NM * stall_scale
         self.grams_per_nm[idx, 0] = GRAMS_PER_NM * grams_scale
-        for name in ("angle", "target", "speed"):
-            getattr(self, name)[idx] = 1000.0
+        self.angle[idx] = start_t
+        self.target[idx] = start_t
+        self.speed[idx] = 1000.0
         for name in ("vel", "hold", "load"):
             getattr(self, name)[idx] = 0.0
         self.closing[idx] = False
@@ -324,6 +337,34 @@ class BatchHandover:
         tau = torch.zeros((self.n, self._weights.shape[1]), device=self.device)
         tau[:, self._jnt_dof] = tau_hinge
         return -(tau @ self._weights.T)
+
+    def thumb_under(self) -> Any:
+        """`Handover.thumb_under` for every world (bool, nworld)."""
+        torch, e = self._torch, self._efc
+        self._mjw.contact_force(self.m, self.d, self._ids, True, self._force_wp)
+        geom = e["geom"]
+        valid = torch.arange(geom.shape[0], device=self.device) < e["nacon"][0]
+        on_can = valid & ((geom[:, 0] == self.can_geom) | (geom[:, 1] == self.can_geom))
+        hand = torch.where(geom[:, 1] == self.can_geom, geom[:, 0], geom[:, 1]).clamp_min(0)
+        finger = torch.where(on_can, self._finger[hand], -1)
+        world = e["world"].long().clamp(0, self.n - 1)
+        weight = self._force[:, :3].norm(dim=-1) * on_can
+        axis, offset = self.can_axis[world], e["pos"] - self.can_pos[world]
+        radial = offset - (offset * axis).sum(-1, keepdim=True) * axis
+        normal_along = (e["frame"][:, 0] * axis).sum(-1).abs()
+        thumb, index = finger == 4, finger == 3
+
+        def per_world(x: Any) -> Any:
+            out = torch.zeros((self.n, *x.shape[1:]), device=self.device)
+            return out.index_add_(0, world, x.float())
+
+        total = per_world(weight * thumb)
+        side = per_world(weight * (thumb & (normal_along < SIDE_NORMAL)))
+        thumb_dir = per_world((weight * thumb)[:, None] * radial)
+        index_dir = per_world((weight * index)[:, None] * radial)
+        opposed = (thumb_dir * index_dir).sum(-1) < 0
+        has_index = per_world(index) > 0
+        return (total > 0) & has_index & (side >= THUMB_SIDE_SHARE * total) & opposed
 
     @property
     def angles(self) -> Any:

@@ -7,12 +7,15 @@ pytest.importorskip("mujoco")
 
 from inspire_teleop.driver import FINGERS  # noqa: E402
 from inspire_teleop.twin.handover import (  # noqa: E402
+    READY,
     Handover,
     HandoverTask,
     TaskConfig,
     build_model,
     feasible,
+    geom_fingers,
     scripted_targets,
+    thumb_under,
     transmission,
 )
 
@@ -125,12 +128,12 @@ EASY = TaskConfig(
     tilt_z=(-10.0, 10.0),
     approach_x=(0.06, 0.10),
     approach_y=(-0.03, 0.03),
-    approach_z=(0.0, 0.04),
+    approach_z=(0.05, 0.08),
 )
 
 
 def scripted_grip(task, rotate_in=36):
-    targets = scripted_targets(task, 500.0)
+    targets = scripted_targets(task, 36.0)
     if task.sim.time >= task.sim.arrive:
         targets[5] = rotate_in
     return to_action(targets)
@@ -148,8 +151,12 @@ def test_scripted_grip_holds_with_the_thumb_in_like_the_demonstrations():
 
 
 def test_a_thumb_left_out_does_not_count_as_a_grasp():
-    _, info, _ = run(HandoverTask(EASY), lambda t: scripted_grip(t, rotate_in=700), seed=1)
+    free = HandoverTask(dataclasses.replace(EASY, lock_rotate=False))
+    _, info, _ = run(free, lambda t: scripted_grip(t, rotate_in=700), seed=1)
     assert not info["success"]
+    locked = HandoverTask(EASY)
+    _, info, _ = run(locked, lambda t: scripted_grip(t, rotate_in=700), seed=1)
+    assert info["success"] and locked.sim.angles[5] < 100  # the sixth action is ignored
 
 
 def test_feasibility_accepts_a_holdable_handover_and_rejects_an_unreachable_one():
@@ -181,6 +188,67 @@ def test_two_fingers_on_top_do_not_count_as_a_grasp():
     assert total < full
 
 
+def test_the_thumb_counts_only_under_the_can_opposite_the_fingers():
+    finger = np.array([3, 2, 4])  # index, middle, thumb
+    weight = np.array([1.0, 1.0, 2.0])
+    above, below = [0.0, 0.0, 0.027], [0.0, 0.0, -0.027]
+    side = np.array([0.0, 0.0, 0.0])
+    assert thumb_under(finger, weight, side, np.array([above, above, below]))
+    assert not thumb_under(finger, weight, side, np.array([above, above, above]))
+    end_face = np.array([0.0, 0.0, 1.0])
+    assert not thumb_under(finger, weight, end_face, np.array([above, above, below]))
+    assert not thumb_under(finger[2:], weight[2:], side[2:], np.array([below]))
+    assert not thumb_under(finger[:2], weight[:2], side[:2], np.array([above, above]))
+    assert list(geom_fingers(build_model())).count(4) > 0
+
+
+def test_from_the_ready_pose_the_thumb_ends_under_the_can(model):
+    task = HandoverTask()
+    obs, _ = task.reset(seed=2_000_000)
+    assert task.sim.angles == pytest.approx(READY, abs=1)
+    assert obs[12:18] == pytest.approx(np.array(READY) / 1000)  # previous targets
+    _, info, _ = run(task, scripted_grip, seed=2_000_000)
+    assert info["fits"] and info["under"] and info["success"]
+    # turning in from open while closing, the thumb pushes the can along its axis and ends
+    # on the end face: force and angles alone counted that as a grasp
+    h = gripped(model)
+    assert (h.forces[:5] > 150).all() and not h.thumb_under()
+    assert not Handover(model).thumb_under(), "no contact"
+
+
+def test_a_can_that_hits_the_ready_thumb_does_not_fit():
+    low = dataclasses.replace(TaskConfig(), approach_z=(-0.02, -0.02), approach_x=(0.12, 0.12))
+    task = HandoverTask(low)
+    fits = [run(task, scripted_grip, seed=s)[1]["fits"] for s in range(2_000_000, 2_000_010)]
+    assert not all(fits)
+    assert not feasible(task, seed=fits.index(False) + 2_000_000)
+
+
+def test_the_hand_waits_open_and_pinches_before_the_other_fingers_close():
+    def grab(config):
+        task = HandoverTask(config)
+        task.reset(seed=1)
+        early, before_pinch, done, info = [], [], False, {}
+        while not done:
+            was_pinched = task.pinched
+            _, _, terminated, truncated, info = task.step(to_action([0] * 6))
+            done = terminated or truncated
+            if task.sim.time < task.sim.arrive:
+                early.append(task.sim.angles.copy())
+            elif not was_pinched:
+                before_pinch.append(task.sim.angles[:3].copy())
+        return np.array(early), np.array(before_pinch), info
+
+    early, before_pinch, info = grab(EASY)
+    # the policy asks to close from the start; the open fingers settle at about 992 (the
+    # motors' bias)
+    assert early[:, :5].min() > 980 and early[:, 5].max() < 40
+    assert before_pinch.min() > 980 and info["pinched"] and info["success"]
+    free = dataclasses.replace(EASY, open_until_arrival=False, others_after_pinch=False)
+    early, _, info = grab(free)
+    assert early[:, :5].min() < 500 and not info["success"]
+
+
 def test_task_penalises_force_and_is_reproducible():
     gentle = HandoverTask(dataclasses.replace(EASY, force_penalty=0.0))
     harsh = HandoverTask(dataclasses.replace(EASY, force_penalty=1.0))
@@ -210,7 +278,7 @@ def test_observation_layout():
     assert obs.shape == (HandoverTask.OBS_SIZE,) == (34,)
     assert obs[:6] == pytest.approx(s.angles / 1000, abs=1e-6)
     assert obs[6:12] == pytest.approx(s.forces / 1000, abs=1e-6)
-    assert obs[12:18] == pytest.approx([0.5] * 6)
+    assert obs[12:18] == pytest.approx(np.array(READY) / 1000)  # held open until arrival
     palm = s.data.xpos[s.model.body("palm").id]
     assert obs[18:21] == pytest.approx((s.can_pos - palm) * 10, abs=1e-5)
     assert obs[21:24] == pytest.approx(s.can_axis, abs=1e-6)

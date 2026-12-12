@@ -5,6 +5,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-12
+
+The can handover in the twin is now a pinch between thumb and index finger, in the order the
+RH56 can grip. A 5-million-step GPU run holds 83 of 87 test handovers (95 %), and 80 of 87
+(92 %) on the CPU twin, dropping none; with the 0.15.0 task the same length held 19 %. The
+policy still sees where the can is, so it does not run on the physical hand.
+
+### Removed
+
+- The reward terms for closing early: the task now keeps the hand open instead.
+
+### Changed
+
+- Every handover starts in a ready pose: fingers and thumb bend open, thumb_rotate at 36, the
+  thumb under the index finger. Until the can lies in the palm the hand stays in that pose
+  whatever the policy sends; then thumb and index close, and little, ring and middle only
+  once both hold the can. thumb_rotate stays at 36 throughout. The first long run closed a
+  median 0.32 s before the can arrived and turned the thumb out.
+- A held can needs the thumb under it, on the can's curved side and opposite the index
+  finger (`thumb_under`), the index finger and at least one other finger. Force and angles
+  alone counted a thumb tip pushing on the end face, as in 85 of 86 holds of the first long
+  run. All four fingers are no longer required: with the pinch first the little finger often
+  stays clear of the can (76 of 130 scripted handovers held instead of 88).
+- The can comes in from 40–90 mm above instead of 20 mm below to 60 mm above, into the gap
+  between the ready thumb and the fingers; from below it hit the thumb in 45 of 130
+  handovers. A handover counts as feasible only if nothing touches the ready hand before the
+  can arrives and one of three scripted pinch grips holds it: 88 of 130 test handovers on the
+  CPU twin, 85 on the GPU twin, the two agreeing on 123.
+- Reach and grasp rewards start when the can has arrived.
+
+### Added
+
+- `docs/twin.md` describes the pinch order, with renders of a policy asking to close from
+  the start (`docs/images/twin_pinch.png`).
+- Tests for the ready pose, the thumb rule, the enforced order and the locked thumb, on the
+  CPU and GPU twins.
+- Roadmap: RL grasping in simulation is done; running an RL grasp on the physical hand and
+  fine-tuning and polishing the whole app are open.
+
 ## [0.15.0] - 2026-12-11
 
 Reinforcement learning of the can grasp is work in progress: the GPU training below is in
@@ -441,7 +480,8 @@ First version tested on a physical Inspire RH56 hand.
 - Command-line tools: `ports`, `check`, `wiggle`, `calibrate`, `run`, `step`.
 - Simulated hand (`--mock`) that runs the real driver over an emulated serial port.
 
-[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Airuxn/inspire-hand-teleop/compare/v0.12.0...v0.13.0
